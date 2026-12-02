@@ -10,7 +10,7 @@
   nipa    : 정보통신산업진흥원 사업공고  https://www.nipa.kr/home/2-2
   cbist   : 충북과학기술혁신원 사업공고  https://www.cbist.or.kr/home/sub.do?mncd=1131
   riia    : 충북 지역혁신클러스터 사업공고  https://cb.riia.or.kr/board/businessAnnouncement
-  cbtp    : 충북테크노파크 사업공고  https://www.cbtp.or.kr (board_id=saup_notice)
+  cbtp    : 충북테크노파크 사업공고  https://www.cbtp.or.kr/bbs/list.do?key=2608180019
   ctp     : 충남테크노파크 사업공고·입찰공고  https://www.ctp.or.kr
   cistep  : 천안과학산업진흥원 공지사항·입찰공고  https://www.cistep.re.kr
   kstartup: K-Startup(창업진흥원) 사업공고 모집중  https://www.k-startup.go.kr/web/contents/bizpbanc-ongoing.do — 행사·교육 분야 제외, bizinfo_keywords.txt로 1차 필터
@@ -50,13 +50,10 @@ import html
 import json
 import os
 import re
-import ssl
 import sys
 import time
 import urllib.parse
 from pathlib import Path
-
-from requests.adapters import HTTPAdapter
 
 import cbist_collect
 from cbist_collect import download_attachment
@@ -71,30 +68,6 @@ UA_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebK
 IMAGE_ONLY = "(본문이 이미지로만 게시됨 — 첨부 공고문 참조)"
 # 선정·평가·입찰 결과 공고는 신청할 수 있는 공고가 아니므로 판정에 넘기지 않는다 (새로 추가한 기관 게시판에만 적용)
 RESULT_TITLE = re.compile(r"^\s*\[결과\]|결과\s*(공고|안내|발표|알림)|(선정|평가|심의|심사|입찰|개찰)\s*결과|합격자\s*(발표|공고)|수상(작|자)\s*(공고|발표)")
-
-
-class LegacyTLS(HTTPAdapter):
-    """충북TP 서버는 TLS 설정이 오래돼 기본 보안 수준에서는 연결이 거부된다 (www는 DH_KEY_TOO_SMALL, 센터 서브도메인은
-    WRONG_SIGNATURE_TYPE) — cbtp.or.kr 호스트에만 수준을 낮춘다. 인증서 검증은 그대로 한다."""
-
-    @staticmethod
-    def _context() -> ssl.SSLContext:
-        ctx = ssl.create_default_context()
-        ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
-        return ctx
-
-    def init_poolmanager(self, *args, **kw):
-        kw["ssl_context"] = self._context()
-        return super().init_poolmanager(*args, **kw)
-
-    def proxy_manager_for(self, proxy, **proxy_kwargs):
-        # 클라우드 routine은 HTTPS_PROXY를 거쳐 나가는데, 이때 requests는 init_poolmanager가 아니라 이 경로로 연결을 만든다.
-        # 여기에도 같은 설정을 넣지 않으면 회사 PC에서는 되고 클라우드에서만 DH_KEY_TOO_SMALL로 실패한다 (2026-11-10 클라우드 테스트).
-        proxy_kwargs["ssl_context"] = self._context()
-        return super().proxy_manager_for(proxy, **proxy_kwargs)
-
-
-session.mount("https://www.cbtp.or.kr", LegacyTLS())
 
 
 def body_text(fragment: str) -> str:
@@ -334,62 +307,54 @@ class Cbist:
 
 # --------------------------------------------------------------------------- 충북테크노파크
 class Cbtp:
-    """사업공고 게시판. 목록에 등록일이 없고(접수기간·진행 상태만) 공지 글이 매 페이지 위에 고정된다."""
+    """사업공고 게시판 (/bbs/list.do?key=2608180019). 2026-11 하순 홈페이지 개편으로 옛 주소(index.php?board_id=saup_notice)가
+    404가 돼 새 게시판으로 옮겼다. 목록에 등록일이 없고(접수기간·진행 상태만) 진행 중 공고 몇 건이 매 페이지 위에 고정된다.
+    한 쪽을 30줄로 받는다(pageSize) — 고정 글 6건 정도 + 최근 글 24건."""
     key, label = "cbtp", "충북테크노파크"
     KEYWORDS = ""
     SKIP_TITLE = RESULT_TITLE
     NO_LIST_DATE = True
     PAGES = 1
     BASE = "https://www.cbtp.or.kr"
-    BOARD = {"control": "bbs", "board_id": "saup_notice", "lm_uid": "387"}
-
-    def _html(self, params: dict) -> str:
-        r = get(f"{self.BASE}/index.php", params=params, headers=UA_HEADERS)
-        r.encoding = "cp949"
-        return r.text
+    BOARD_KEY = "2608180019"
 
     def list_page(self, page: int) -> list[dict]:
-        h = self._html({**self.BOARD, "page": page})
+        h = get(f"{self.BASE}/bbs/list.do", params={"key": self.BOARD_KEY, "pageIndex": page, "pageSize": 30},
+                headers=UA_HEADERS).text
+        tbody = h[h.find("<tbody"):h.find("</tbody>")]
         rows = []
-        for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", h[h.find('class="bbs_default_list"'):], re.S):
-            m = re.search(r'<a href="[^"]*mode=view&amp;no=([A-Za-z0-9_]+)[^"]*">(.*?)</a>', tr, re.S)
+        for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", tbody, re.S):
+            m = re.search(r'<a\s+href="/bbs/view\.do\?key=\d+&amp;pstSn=(\d+)[^"]*">(.*?)</a>', tr, re.S)
             if not m:
                 continue
             tds = re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)
+            state = re.search(r'class="state-st2[^"]*">\s*([^<]+)', tr)
             start, end = period(strip_tags(tds[-1])) if tds else ("", "")
             rows.append({"uid": f"cbtp-{m[1]}", "title": clean_ws(strip_tags(m[2])), "reg_date": "", "start": start, "end": end,
-                         "status": "종료" if "alt='완료'" in tr else "", "period_text": f"{start} ~ {end}" if start else "",
-                         "dept": "충청북도", "agency": self.label, "form": "사업공고",
-                         "program": clean_ws(strip_tags(tds[4])) if len(tds) > 5 else ""})
+                         "status": "종료" if state and "완료" in state[1] else "", "period_text": f"{start} ~ {end}" if start else "",
+                         "dept": "충청북도", "agency": clean_ws(strip_tags(tds[-2])) if len(tds) > 1 else self.label,
+                         "form": "사업공고", "pinned": "ico pin" in tr})
         return rows
 
     def detail(self, row: dict) -> dict:
-        no = row["uid"].split("-", 1)[1]
-        h = self._html({**self.BOARD, "mode": "view", "no": no})
-        view = h[h.find('class="bbs_view"'):]
-        reg = re.search(r"등록일</span></th>\s*<td>(\d{4}-\d{2}-\d{2})", view)   # 주석 처리돼 있지만 HTML에는 남아 있다
-        box = re.search(r'<td class="substance"[^>]*>(.*?)</td>\s*</tr>\s*</tbody>', view, re.S)
-        frag = re.sub(r'<!--.*?-->|<div class="btn_saup_go">.*?</div>', "", box[1], flags=re.S) if box else ""
-        # 본문은 대개 이미지 한 장이고, 같은 내용이 화면낭독기용 숨은 글(div.blind)로 들어 있다. 제목이나 "없음"뿐이면 버린다
-        blind = re.search(r'<div class="blind">(.*?)</div>', frag, re.S)
-        hidden = strip_tags(blind[1]) if blind else ""
-        if blind and (len(hidden) < 40 or clean_ws(hidden) == row["title"]):
-            frag = frag.replace(blind[0], "")
+        sn = row["uid"].split("-", 1)[1]
+        url = f"{self.BASE}/bbs/view.do?key={self.BOARD_KEY}&pstSn={sn}"
+        h = get(url, headers=UA_HEADERS).text
+        view = h[h.find('class="bbs-view-st1"'):h.find('class="bbs-foot"')]
+        # 상세에도 등록일이 없다. 글 번호(pstSn) 앞 6자리가 등록일(YYMMDD)이다 — 메인 공지 목록의 등록일과 대조해 확인
+        reg = f"20{sn[:2]}-{sn[2:4]}-{sn[4:6]}" if re.fullmatch(r"\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\d+", sn) else row["start"]
+        meta = {clean_ws(strip_tags(k)): clean_ws(strip_tags(v))
+                for k, v in re.findall(r"<dt>(.*?)</dt>\s*<dd>(.*?)</dd>", view, re.S)}
+        box = re.search(r'<div class="editor-text">(.*?)</div>\s*</div>\s*</div>', view, re.S)
+        frag = re.sub(r"<!--.*?-->", "", box[1], flags=re.S) if box else ""
         atts = []
-        lst = re.search(r'<ul class="attach[^"]*">(.*?)</ul>', view, re.S)
-        for href, n in re.findall(r'<a href="([^"]+)">(.*?)</a>', lst[1] if lst else "", re.S):
-            href = html.unescape(href)
-            if href.startswith("http"):   # 센터 게시판(no=contact_…) 글은 첨부가 센터 서브도메인(semicon.cbtp.or.kr 등)에 있다
-                host = urllib.parse.urlsplit(href).netloc
-                if host.endswith(".cbtp.or.kr"):
-                    session.mount(f"https://{host}", LegacyTLS())
-            else:                         # 본 게시판 첨부 주소의 file 값은 EUC-KR로 인코딩해야 서버가 찾는다
-                pre, _, fname = href.partition("&file=")
-                href = f"{self.BASE}{pre}&file={urllib.parse.quote(fname, encoding='cp949')}"
-            atts.append({"name": re.sub(r"^\d+_", "", clean_ws(strip_tags(n))), "url": href})
-        url = f"{self.BASE}/index.php?control=bbs&board_id=saup_notice&mode=view&no={no}&lm_uid=387"
-        return {"ntis_url": url, "source_url": "", "body": body_text(frag), "attachments": atts, "contact": "",
-                "body_images": body_images(frag, self.BASE), "reg_date": reg[1] if reg else row["start"]}
+        lst = re.search(r'<ul class="attr-st1">(.*?)</ul>', view, re.S)
+        for href, name in re.findall(r'<a href="(/atch/download\.do[^"]+)"[^>]*data-name="([^"]*)"', lst[1] if lst else ""):
+            atts.append({"name": clean_ws(html.unescape(name)), "url": self.BASE + html.unescape(href)})
+        contact = " ".join(meta[k] for k in ("담당자명", "담당자연락처", "담당자메일") if meta.get(k))
+        return {"ntis_url": url, "source_url": "", "body": body_text(frag), "attachments": atts, "contact": contact,
+                "body_images": body_images(frag, self.BASE), "reg_date": reg,
+                "agency": meta.get("주관기관명") or row["agency"], "program": meta.get("사업분야", "")}
 
 
 # --------------------------------------------------------------------------- 충남테크노파크

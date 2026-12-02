@@ -80,7 +80,7 @@ claude.ai/code → 입력창 위 구름 아이콘(환경 이름) → Default 위
   script.google.com
   script.googleusercontent.com
   ```
-  (`www.motir.go.kr`부터 `www.ucepc.or.kr`까지 8개는 부처·기관 묶음용 — 2026-11-18 클라우드 시험에서 8곳 모두 목록·상세·첨부 확인. 경북문화재단 콘텐츠진흥원은 `https://gcube.or.kr:1021`처럼 1021 포트로만 열리는데 클라우드에서는 연결이 끊겨 묶음에서 뺐다. `*.cbtp.or.kr`은 충북테크노파크 산하 센터 게시판의 첨부용 — semicon·pbi 등. `www.bizinfo.go.kr`은 기업마당 첨부용인데 2026-10-20부터 클라우드에서 연결이 끊긴다. `www.mss.go.kr`은 같은 이유로, 그리고 기업마당 API가 중기부 홈페이지 공고를 포괄해서 쓰지 않는다.)
+  (`www.motir.go.kr`부터 `www.ucepc.or.kr`까지 8개는 부처·기관 묶음용 — 2026-11-18 클라우드 시험에서 8곳 모두 목록·상세·첨부 확인. 경북문화재단 콘텐츠진흥원은 `https://gcube.or.kr:1021`처럼 1021 포트로만 열리는데 클라우드에서는 연결이 끊겨 묶음에서 뺐다. `*.cbtp.or.kr`은 충북테크노파크 옛 홈페이지의 센터 게시판 첨부용이었다(semicon·pbi 등) — 2026-11 하순 개편 뒤로는 첨부가 모두 www에 있어 쓰지 않는다. `www.bizinfo.go.kr`은 기업마당 첨부용인데 2026-10-20부터 클라우드에서 연결이 끊긴다. `www.mss.go.kr`은 같은 이유로, 그리고 기업마당 API가 중기부 홈페이지 공고를 포괄해서 쓰지 않는다.)
 - **Environment variables**:
   ```
   DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/...
