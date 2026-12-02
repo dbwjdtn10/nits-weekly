@@ -350,7 +350,8 @@ class Cbtp:
         atts = []
         lst = re.search(r'<ul class="attr-st1">(.*?)</ul>', view, re.S)
         for href, name in re.findall(r'<a href="(/atch/download\.do[^"]+)"[^>]*data-name="([^"]*)"', lst[1] if lst else ""):
-            atts.append({"name": clean_ws(html.unescape(name)), "url": self.BASE + html.unescape(href)})
+            # 일부 파일명 앞에 붙는 업로드 번호(102320_ 등)는 뗀다
+            atts.append({"name": re.sub(r"^\d+_", "", clean_ws(html.unescape(name))), "url": self.BASE + html.unescape(href)})
         contact = " ".join(meta[k] for k in ("담당자명", "담당자연락처", "담당자메일") if meta.get(k))
         return {"ntis_url": url, "source_url": "", "body": body_text(frag), "attachments": atts, "contact": contact,
                 "body_images": body_images(frag, self.BASE), "reg_date": reg,
