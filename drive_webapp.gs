@@ -4,6 +4,12 @@
  */
 const FOLDER = '여기에 드라이브 폴더 링크를 붙여 넣으세요';   // 예: https://drive.google.com/drive/folders/1AbC...
 
+// 회사 정보 최신화(company_sync.py)가 읽는 회사 자료 폴더 — 사업자등록증·직접생산확인증명서·SW사업자 확인서·인증서·회사소개서·
+// 실적 목록 등이 있는 폴더 링크를 넣는다(여러 개 가능, 하위 폴더 포함). 웹앱은 이 폴더들 밖의 파일 내용은 내주지 않는다.
+const COMPANY_FOLDERS = [
+  // 'https://drive.google.com/drive/folders/...',
+];
+
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const ATTACH = '첨부파일';   // 공고별 첨부 폴더를 모아 두는 폴더 — 위 폴더에는 엑셀과 이 폴더만 남는다
 
@@ -25,7 +31,55 @@ function noticeFolder_(root, name) {
 /** 처음 한 번 실행해 권한을 승인한다. 실행 로그에 폴더 이름이 나오면 연결된 것. */
 function setup() {
   Logger.log('연결된 폴더: ' + root_().getName());
+  companyRoots_().forEach(f => Logger.log('회사 자료 폴더: ' + f.getName()));
+  UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/about?fields=user', {headers: {Authorization: 'Bearer ' + ScriptApp.getOAuthToken()}});   // 구글 문서 내보내기 권한 승인용
 }
+
+function folderId_(link) {
+  return String(link).match(/[-\w]{25,}/)[0];
+}
+
+function companyRoots_() {
+  return COMPANY_FOLDERS.filter(String).map(u => DriveApp.getFolderById(folderId_(u)));
+}
+
+/** 회사 자료 폴더 아래 파일 전부 (경로 포함) */
+function walk_(folder, path, out, depth) {
+  const files = folder.getFiles();
+  while (files.hasNext() && out.length < 3000) {
+    const f = files.next();
+    out.push({id: f.getId(), name: f.getName(), path: path, mime: f.getMimeType(),
+              modified: f.getLastUpdated().toISOString(), size: f.getSize(), url: f.getUrl()});
+  }
+  if (depth >= 8) return;
+  const subs = folder.getFolders();
+  while (subs.hasNext()) {
+    const s = subs.next();
+    walk_(s, path + '/' + s.getName(), out, depth + 1);
+  }
+}
+
+/** 파일이 회사 자료 폴더(하위 포함) 안에 있는지 — 웹앱 주소만 알면 누구나 부를 수 있어 다른 파일은 내주지 않는다 */
+function inCompany_(file) {
+  const roots = COMPANY_FOLDERS.filter(String).map(folderId_);
+  const stack = [];
+  let it = file.getParents();
+  while (it.hasNext()) stack.push(it.next());
+  for (let guard = 0; stack.length && guard < 300; guard++) {
+    const f = stack.pop();
+    if (roots.indexOf(f.getId()) >= 0) return true;
+    it = f.getParents();
+    while (it.hasNext()) stack.push(it.next());
+  }
+  return false;
+}
+
+// 구글 문서·시트·슬라이드는 파이썬이 읽을 수 있는 형식으로 내보낸다
+const EXPORT = {
+  'application/vnd.google-apps.document': ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.docx'],
+  'application/vnd.google-apps.spreadsheet': [XLSX, '.xlsx'],
+  'application/vnd.google-apps.presentation': ['application/pdf', '.pdf'],
+};
 
 function doPost(e) {
   let out;
@@ -76,6 +130,25 @@ function handle_(q) {
       f.setTrashed(true);
       return {url: url, recreated: String(err)};
     }
+  }
+  if (q.action === 'company_list') {   // 회사 자료 폴더의 파일 목록 (company_sync.py가 바뀐 파일만 골라 받는다)
+    if (!COMPANY_FOLDERS.filter(String).length) return {unset: true, files: []};
+    const out = [];
+    companyRoots_().forEach(f => walk_(f, f.getName(), out, 0));
+    return {files: out};
+  }
+  if (q.action === 'company_get') {    // 회사 자료 한 개 내려받기
+    const f = DriveApp.getFileById(q.id);
+    if (!inCompany_(f)) throw new Error('회사 자료 폴더 밖의 파일');
+    const ex = EXPORT[f.getMimeType()];
+    if (ex) {
+      const r = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + f.getId() + '/export?mimeType=' + encodeURIComponent(ex[0]),
+                                  {headers: {Authorization: 'Bearer ' + ScriptApp.getOAuthToken()}, muteHttpExceptions: true});
+      if (r.getResponseCode() !== 200) return {skipped: '내보내기 실패 HTTP ' + r.getResponseCode()};
+      return {name: f.getName() + ex[1], b64: Utilities.base64Encode(r.getBlob().getBytes())};
+    }
+    if (f.getSize() > 20 * 1024 * 1024) return {skipped: '20MB 초과'};
+    return {name: f.getName(), b64: Utilities.base64Encode(f.getBlob().getBytes())};
   }
   throw new Error('알 수 없는 요청: ' + q.action);
 }

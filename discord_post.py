@@ -177,6 +177,16 @@ def bundle_docs(it: dict, out: Path) -> tuple[Path | None, list[str], list[dict]
     return zpath, names, missed
 
 
+def proposal_dir(out: Path, uid: str) -> Path:
+    """제안서 초안 폴더 (proposal_prep.py가 재료를, Claude가 제안서초안.md를, proposal_build.py가 docx를 넣는다)."""
+    return out / "proposal" / re.sub(r"[^0-9A-Za-z_-]", "_", uid)
+
+
+def proposal_docx(out: Path, uid: str) -> Path | None:
+    fs = sorted(proposal_dir(out, uid).glob("제안서초안*.docx"))
+    return fs[0] if fs else None
+
+
 def is_repost(it: dict, r: dict) -> bool:
     """이미 적합으로 보낸 공고가 재공고·정정공고로 다시 올라와 또 적합인 경우 → 카드 대신 한 줄."""
     return (it.get("repost_of") or {}).get("verdict") == "적합" and r.get("verdict") == "적합"
@@ -345,7 +355,11 @@ def main() -> int:
             if missed:   # zip 파일 자체가 첨부 표시라 목록 줄은 따로 쓰지 않고, 못 담은 파일만 링크로
                 txt += "\n> 📎 못 담은 파일은 링크로: " + " · ".join(
                     f"[{trunc(x['name'], 40)}]({x['url']})" if x.get("url") else trunc(x["name"], 40) for x in missed[:5])
-            lines.append((txt, [zpath]) if zpath else txt)
+            draft = None if a.no_files else proposal_docx(out, it["uid"])   # proposal_build.py가 만든 제안서 초안
+            if draft:
+                txt += "\n> 📝 제안서 초안(docx) 첨부 — 자동 생성, 노란 칸은 담당자 기재"
+            docs = [p for p in (zpath, draft) if p]
+            lines.append((txt, docs) if docs else txt)
         # 이미 보낸 공고: 사전규격 → 본공고(입찰 마감 확정)와 재공고·정정공고를 나눠 한 줄씩
         for from_pre, header in ((True, "📢 **본공고 올라옴** — 사전규격으로 먼저 보낸 공고 (입찰 마감 확정, 바뀐 점만 확인)"),
                                  (False, "🔁 **다시 올라온 공고** — 이미 적합으로 보낸 공고의 재공고·정정공고 (바뀐 점만 확인)")):

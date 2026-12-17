@@ -37,11 +37,11 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 import ntis_collect as nc
-from discord_post import end_date, gather_docs, log
+from discord_post import end_date, gather_docs, log, proposal_docx
 from seen_state import same_title, title_key
 
-HEADERS = ["사업명", "등록일", "마감일", "만들것", "첨부파일", "공고내용"]
-WIDTHS = {"A": 48, "B": 12, "C": 12, "D": 70, "E": 14, "F": 60}
+HEADERS = ["사업명", "등록일", "마감일", "만들것", "첨부파일", "공고내용", "제안서초안"]
+WIDTHS = {"A": 48, "B": 12, "C": 12, "D": 70, "E": 14, "F": 60, "G": 16}
 LINK = Font(color="0563C1", underline="single")
 WRAP = Alignment(wrap_text=True, vertical="top")
 TOP = Alignment(vertical="top")
@@ -316,6 +316,18 @@ def notice_text(it: dict, r: dict, got: list[tuple[dict, Path]], missed: list[di
     return "\n".join(lines)
 
 
+def upload_draft(drive, folder: str, it: dict, out: Path) -> str:
+    """proposal_build.py가 만든 제안서 초안 docx를 공고 폴더에 올린다 (다시 만들면 같은 파일 내용만 교체). 반환: 링크 또는 ''."""
+    p = proposal_docx(out, it["uid"])
+    if not p:
+        return ""
+    try:
+        return drive.upload(folder, p.name, p, replace=True)
+    except Exception as e:  # noqa: BLE001
+        log(f"  ! 제안서 초안 올리기 실패: {str(e)[:150]}")
+        return ""
+
+
 def upload_docs(drive, it: dict, r: dict, out: Path, reg: dt.date | None, text_only: bool = False) -> tuple[str, int, str, str]:
     """공고 첨부와 공고내용.txt를 공고별 폴더에 올린다. 반환: (폴더 링크, 올린 첨부 개수 — txt 제외, 공고내용.txt 링크, 그 글)
     text_only: 첨부는 다시 올리지 않고 공고내용.txt만 새로 만든다."""
@@ -396,6 +408,10 @@ def main() -> int:
             ws.cell(n, 4).value = make
             ws.cell(n, 4).alignment = WRAP
         folder, cnt, text_url, text = upload_docs(drive, it, r, out, reg)
+        draft_url = upload_draft(drive, safe_name((f"{reg:%y%m%d} " if reg else "") + it.get("title", it["uid"]), 70), it, out)
+        if draft_url:
+            set_link(ws.cell(n, 7), "제안서 초안", draft_url)
+            ws.cell(n, 7).alignment = TOP
         if text:   # 같은 글을 '공고내용' 탭에도 — 엑셀 파일 하나만 받아도 프로그램이 본문을 읽을 수 있게
             write_text_rows(wb, it.get("title", ""), link, text)
         if text_url:   # 링크를 글자 그대로 적는다 — 프로그램이 칸의 글자만 읽어도 공고내용.txt를 찾을 수 있게

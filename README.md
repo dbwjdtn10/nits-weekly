@@ -5,9 +5,13 @@
 
 ```
 ┌ Claude Code 클라우드 routine (평일 09:00 KST, cron 0 0 * * 1-5 UTC) ┐
+│ 0-b. python company_sync.py → 홈페이지·드라이브 회사 자료 변경분으로 │
+│      company_profile.md 1~5절 갱신 (변경 있을 때만, Discord 알림)       │
 │ 1. ntis / g2b / boards(충북·충남 묶음, mss·bizinfo·nipa·kstartup) → out/*/brief/<uid>.md │
 │ 2. Claude가 company_profile.md 기준으로 판정 → out/results.json       │
-│ 3. python discord_post.py   → Discord 웹훅 (적합 카드만)                │
+│ 2-c. proposal_prep.py → Claude가 PROPOSAL_GUIDE.md대로 제안서초안.md  │
+│      → proposal_build.py (docx)                                         │
+│ 3. python discord_post.py   → Discord 웹훅 (적합 카드 + 제안서 초안)    │
 │ 3-b. python sheet_export.py → 구글 드라이브 엑셀에 적합 본공고 한 줄씩  │
 │ 3-c. python verdict_weekly.py → 조건부/·부적합/ 월~금.txt (주간 모음)   │
 │ 4. python seen_state.py mark → state/seen.json 커밋 (재판정 방지)       │
@@ -31,7 +35,9 @@
 | `sheet_export.py` | Discord 발송 뒤 **적합 본공고(사전규격 제외)를 구글 드라이브 폴더의 엑셀 `적합공고.xlsx`에 한 줄씩** 덧붙인다 (사업명·등록일·마감일·만들것·첨부파일·공고내용 — 공고내용 칸에는 `공고내용.txt` 링크를 글자 그대로 적어, 프로그램이 칸의 글자만 읽어도 찾을 수 있게 한다). 엑셀은 내려받아 줄만 붙이고 같은 파일로 다시 올리므로 링크가 그대로이고 사람이 고친 내용도 남는다. 드라이브 폴더 안 `첨부파일` 폴더에 공고마다 폴더를 만들어 첨부를 올리고 첨부파일 칸에 그 폴더 링크를 건다(첨부를 못 받은 공고는 공고 원문 링크). 재공고는 새 줄 대신 기존 줄의 마감일을 고친다. 각 공고 폴더에는 `공고내용.txt`도 넣는다 — 공고 기본 정보·첨부 목록(수록 상태)·과업지시서/제안요청서/공고문 본문 전체(판정용 4만 자 상한 없이, 양식·법령류는 이름만, 같은 문서의 PDF/HWP 중복은 하나만). HWP를 읽지 못하는 프로그램(제안서 초안 작성 등)이 이 파일만 읽으면 된다. 표는 한 행을 한 줄(`칸 | 칸 | 칸`)로 적는다. 같은 글을 엑셀의 둘째 탭 `공고내용`에도 3만 자씩 나눠 담는다(열: 사업명·공고 링크·순번·내용 — 엑셀 한 칸이 32,767자까지라 나누며, 순번대로 이으면 txt와 같다). 엑셀 파일 하나만 받아도 프로그램이 본문을 읽을 수 있게 하기 위한 것. 추출 방식을 고친 뒤에는 `--refresh-text`로 이미 올라간 공고의 txt를 다시 만들어 바꿔 올린다. 사전규격을 거친 본공고에 과업 문서가 없으면 사전규격 규격서를 받아 `(사전규격)` 표시로 함께 넣는다. `DRIVE_WEBAPP_URL`이 없으면 건너뜀. `--local 폴더`로 드라이브 없이 모양 확인 |
 | `drive_webapp.gs` | 위 스크립트가 호출하는 Google Apps Script 웹앱 원본 — 아래 "구글 드라이브 연결" 참고 |
 | `seen_state.py` / `state/seen.json` | 이미 판정한 공고 기록. 수집기가 자동으로 제외하며, routine이 매일 커밋 |
-| `company_profile.md` | **X2R 프로필 + 판정 규칙** — 판정 품질을 좌우하므로 꼼꼼히 유지 |
+| `company_profile.md` | **X2R 프로필 + 판정 규칙** — 판정 품질을 좌우하므로 꼼꼼히 유지. 1~5절(회사 정보)은 routine이 `company_sync.py` 결과로 고치고, 6절(판정 규칙)은 사람만 고친다 |
+| `company_sync.py` / `state/company_homepage.json`·`state/company_sources.json` / `company_changes.md` | **회사 정보 최신화** — `scan`: 홈페이지(x2r.kr 연혁·About·포트폴리오 원본 `X2R Projects.csv`)와 공유 드라이브 회사 자료 폴더(`drive_webapp.gs`의 `COMPANY_FOLDERS`, 하위 폴더 포함 — PDF·HWP·DOCX·XLSX·구글 문서·스캔 이미지)에서 지난 기록 이후 바뀐 것만 `out/company/changes.md`로 정리 → routine의 Claude가 프로필 1~5절에 반영하고 `company_changes.md`에 이력·판정 규칙 검토 제안을 남김 → `commit`(기준 기록) → `notify`(Discord 알림). 5절 자격은 드라이브 증빙 원본으로만 고친다. state에는 홈페이지 정리본(공개 정보)과 드라이브 파일의 수정시각·크기만 남고 내용은 커밋하지 않는다 |
+| `proposal_prep.py` / `PROPOSAL_GUIDE.md` / `proposal_build.py` | **적합 공고 제안서 초안** — `proposal_prep.py`가 적합 공고마다 `<수집 폴더>/proposal/<uid>/`에 `공고내용.txt`(전문)와 `참고.md`(문서 종류, 공고가 정한 제안서 목차·평가항목·배점·분량·제출 서류·요구사항 발췌, 포트폴리오 유사 실적 후보)를 만들고 → Claude가 `PROPOSAL_GUIDE.md`대로 `제안서초안.md`(공고 목차 준수, 요구사항·평가항목 대응표, 확인 필요 사항, 근거 없는 숫자는 `[담당자 기재]`)를 쓰고 → `proposal_build.py`가 docx(빈칸 노란 형광)로 바꾼다. `discord_post.py`가 카드에, `sheet_export.py`가 드라이브 공고 폴더와 엑셀 `제안서초안` 열에 붙인다. 재공고·사전규격의 본공고는 건너뜀 |
 | `ROUTINE_PROMPT.md` | 클라우드 routine에 넣는 프롬프트 원본 |
 
 ## 로컬 테스트
@@ -77,6 +83,8 @@ claude.ai/code → 입력창 위 구름 아이콘(환경 이름) → Default 위
   www.rapa.or.kr
   www.smart-factory.kr
   www.ucepc.or.kr
+  x2r.kr
+  www.x2r.kr
   script.google.com
   script.googleusercontent.com
   ```
@@ -96,7 +104,8 @@ claude.ai/code → 입력창 위 구름 아이콘(환경 이름) → Default 위
 3. 왼쪽 **서비스** 옆 `+` → **Drive API** → 추가. (엑셀 링크가 매일 바뀌지 않게 하는 데 필요)
 4. 위쪽 함수 선택에서 `setup`을 고르고 **실행** → 권한 검토 → 계정 선택 → "고급" → "(안전하지 않음)으로 이동" → 허용. 실행 로그에 `연결된 폴더: (폴더 이름)`이 나오면 정상.
 5. **배포 → 새 배포** → 유형 **웹 앱** → 실행 계정 **나**, 액세스 권한 **모든 사용자** → 배포 → **웹 앱 URL**(`.../exec`) 복사.
-6. 그 URL을 클라우드 환경변수 `DRIVE_WEBAPP_URL`과 로컬 `test.env`(`DRIVE_WEBAPP_URL=...`)에 넣는다. Discord 웹훅처럼 주소를 아는 사람은 그 폴더에 파일을 올릴 수 있으므로 공유하지 않는다.
+6. 그 URL을 클라우드 환경변수 `DRIVE_WEBAPP_URL`과 로컬 `test.env`(`DRIVE_WEBAPP_URL=...`)에 넣는다.
+7. (회사 정보 최신화) 맨 위 `COMPANY_FOLDERS`에 회사 자료 폴더 링크를 넣는다 — 사업자등록증·직접생산확인증명서·SW사업자 확인서·인증서·회사소개서·실적 목록 등이 있는 폴더(여러 개 가능, 공유 드라이브 폴더도 됨). 웹앱은 이 폴더 밖 파일의 내용은 내주지 않는다. 저장 → `setup` 다시 실행(구글 문서 내보내기용 권한 승인이 한 번 더 뜸) → 배포 관리에서 새 버전으로 재배포. 비워 두면 홈페이지만 확인한다. Discord 웹훅처럼 주소를 아는 사람은 그 폴더에 파일을 올릴 수 있으므로 공유하지 않는다.
 - 코드를 고치면 **배포 → 배포 관리 → 수정(연필) → 버전: 새 버전**으로 다시 배포해야 반영된다 (URL은 그대로).
 
 ## NTIS 사이트 메모 (2026-09 기준)

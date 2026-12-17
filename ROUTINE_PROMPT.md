@@ -11,9 +11,30 @@ cat state/last_run.txt 2>/dev/null; python seen_state.py today
 - 다르면 이어서 진행합니다.
 ```
 python -m pip install -r requirements.txt
-python -c "import requests, pypdf, olefile, cryptography, openpyxl; print('ok')"
+python -c "import requests, pypdf, olefile, cryptography, openpyxl, docx; print('ok')"
 ```
 - **`pip`가 아니라 `python -m pip`** 로 설치하세요. 이 컨테이너는 `pip`(Python 3.13용)와 `python`(3.11)의 버전이 달라, `pip install`은 성공해도 수집기가 전부 `ModuleNotFoundError: requests`로 실패합니다(2026-11-10). 둘째 줄에서 import가 실패하는 패키지는 `python -m pip install --ignore-installed <패키지>`로 다시 설치하세요(시스템 cryptography가 낡아 업그레이드가 막히는 경우가 있음).
+
+## 0-b. 회사 정보 최신화 (판정 전에 — 오늘 판정에 최신 회사 정보를 쓰도록)
+```
+python company_sync.py scan --out out/company
+```
+- 홈페이지(x2r.kr 연혁·회사소개·포트폴리오 CSV)와 공유 드라이브 회사 자료 폴더(`drive_webapp.gs`의 `COMPANY_FOLDERS`)에서 **지난 기록 이후 바뀐 것만** 찾습니다. 마지막 줄이 `변경 없음`이면 이 절을 끝내고 1절로 갑니다(드라이브를 건너뛴 이유만 최종 응답에 적기).
+- `변경 있음`이면 `out/company/changes.md`를 읽고 `company_profile.md`와 대조합니다. 드라이브 파일은 줄에 적힌 `drive_text/…md`를 읽고, "글자 추출 안 됨"인 스캔본·사진은 그 원본 경로를 **Read 도구로 열어** 확인하세요.
+- 고칠 수 있는 범위 — **1~5절만**. 원천에 있는 사실만 짧게 넣고 괄호로 출처(x2r.kr/about, 드라이브 파일 이름 등)를 답니다.
+  - 홈페이지 새 프로젝트·연혁·회사소개 → 2절 표(대표 실적·역량), 3절(연혁·인증·특허·사업장), 4절(고객·파트너). 진행중 과제는 "진행중"으로 표시.
+  - **5절(자격)은 드라이브의 증빙 원본**(사업자등록증, 직접생산확인증명서, 소프트웨어사업자 확인서, 신고증, 인증서, 중소기업확인서 등)에서 번호·유효기간을 직접 확인한 경우에만 고칩니다. 홈페이지 문구만으로는 고치지 않습니다. 새 업종코드·직접생산 품명을 얻었으면 5-2·5-3에 ✅로 추가하고, 유효기간이 지난 증명은 지우지 말고 "만료(날짜) — 갱신 확인 필요"로 표시하세요.
+  - **6절(판정 규칙)은 고치지 않습니다** — 이사님 확인을 거친 규칙입니다. 새 정보가 판정에 영향을 줄 것 같으면(새 납품물 유형의 실적, 새 사업장 지역 등) 아래 notify.md와 company_changes.md에 "판정 규칙 검토 제안"으로만 적습니다.
+  - 원천에서 사라진 항목(홈페이지에서 내린 프로젝트 등)은 지우지 말고 알림에만 적습니다. 추측으로 채우지 않습니다.
+  - 맨 위 `최종 갱신` 날짜를 오늘로 바꿉니다.
+- `company_changes.md` 끝에 `## <오늘 날짜> — <한 줄 요약>` 절을 덧붙여 반영한 것(절·내용·출처)과 판정 규칙 검토 제안을 적습니다.
+- 프로필에 반영할 것이 실제로 있었다면 `out/company/notify.md`에 Discord 알림 본문을 씁니다(1,500자 이내, 개조식): `**반영**` 줄들 · `**판정 규칙 검토 제안**`(있으면) · `**확인 필요**`(있으면). 홈페이지 문구 수정처럼 프로필에 반영할 것이 없으면 notify.md를 만들지 않습니다.
+- 그다음 기준을 기록하고 알림을 보냅니다:
+```
+python company_sync.py commit --out out/company
+python company_sync.py notify --out out/company
+```
+- 커밋은 4절에서 합니다. 이 절이 실패해도 1절 이후는 진행하고 최종 응답에 적으세요.
 
 ## 1. 수집
 ```
@@ -132,6 +153,19 @@ Discord에는 적합 공고가 **검토 카드**(제목 링크 · 마감 · 예�
 - 이전 판정이 적합이고 이번에도 적합이면 Discord에는 카드 대신 "다시 올라온 공고" 한 줄로 나갑니다(사전규격의 본공고는 "본공고 올라옴"). 이때는 `card` 대신 `changes`에 이번 공고에서 확인되는 변경 사항(공고종류, 정정 사유, 마감일, 사전규격 대비 바뀐 참가자격·예산 등)을 한 줄로 적으세요. 확인할 수 없으면 비워 두세요.
 - **사전규격의 본공고**(`📢`)가 적합이면 `changes`와 함께 `card.make`(2-a절)도 적으세요 — Discord에는 한 줄로 나가지만, 3-b절 엑셀에는 본공고가 이때 처음 올라가므로 "만들것" 칸에 쓰입니다.
 
+## 2-c. 적합 공고 제안서 초안 (Discord 발송 전)
+적합 공고마다 제안서 초안을 만들어 Discord 카드와 드라이브 공고 폴더에 붙입니다. 적합이 0건이면 첫 명령이 "오늘 적합 공고 없음"을 출력하고 끝나므로 나머지는 건너뜁니다.
+```
+python proposal_prep.py out out/g2b out/g2b_pre out/chungbuk out/chungnam out/mss out/bizinfo out/bizinfo_other out/nipa out/msit out/bizinfo_central out/kstartup out/agency
+```
+- `out/proposal_todo.json`의 공고마다 `dir` 폴더에 `공고내용.txt`(과업지시서·제안요청서·공고문 전문)와 `참고.md`(문서 종류, 공고가 정한 제안서 목차·평가항목·배점·분량·제출 서류·요구사항 발췌, 홈페이지 포트폴리오 유사 실적 후보)가 생깁니다. 재공고·사전규격의 본공고는 처음 보낸 날 초안이 나갔으므로 목록에 없습니다.
+- **`PROPOSAL_GUIDE.md`를 먼저 정독**하고, 그대로 각 폴더에 `제안서초안.md`를 씁니다. 핵심: 공고가 정한 목차를 그대로 따르고, 공고 사실은 공고문 그대로, 회사 사실은 company_profile.md·참고.md에 있는 것만, 근거 없는 숫자·이름은 `[담당자 기재: …]`, 요구사항 번호는 빠짐없이 대응표에.
+- 다 쓴 뒤 docx로 바꿉니다:
+```
+python proposal_build.py
+```
+- "초안 없음"이 나온 공고는 한 번 더 쓰고 다시 실행하세요. 그래도 안 되면 그 공고는 초안 없이 진행합니다(카드는 그대로 나감) — 최종 응답에 적으세요. 초안 작성이 Discord 발송을 막아서는 안 됩니다.
+
 ## 3. 발송
 먼저 **한 줄 요약**을 보냅니다 (매일 1회, 적합 0건이어도 보냄 — routine이 돌았다는 표시). 수집 0건인 소스는 줄에서 자동으로 빠지고, 수집에 실패한 소스(`announcements.json` 없음)는 "⚠ 수집 실패"로, 묶음 안에서 일부 기관만 실패했으면 "충북 중 충북테크노파크 수집 실패"로 붙습니다:
 ```
@@ -154,7 +188,7 @@ python discord_post.py --out out/kstartup --title "K-Startup"
 python discord_post.py --out out/agency --title "부처·기관"
 ```
 - 수집 1건 이상인 소스는 모두 실행하세요 — 적합이 없는 소스는 `discord_post.py`가 알아서 아무것도 보내지 않습니다. 요약 줄 외에 따로 "0건" 알림을 보내지 마세요.
-- `DISCORD_WEBHOOK_URL` 환경변수를 사용합니다. **적합 공고만** `**나라장터** — 적합 N건` 한 줄 제목 아래 검토 카드(제목 링크 · 마감 · 예산 · 기관 + 2-a절 `card.make`)와 공고 첨부 전부를 묶은 zip으로, 이미 보낸 공고의 재공고는 "다시 올라온 공고" 한 줄로 나갑니다.
+- `DISCORD_WEBHOOK_URL` 환경변수를 사용합니다. **적합 공고만** `**나라장터** — 적합 N건` 한 줄 제목 아래 검토 카드(제목 링크 · 마감 · 예산 · 기관 + 2-a절 `card.make`)와 공고 첨부 전부를 묶은 zip, 2-c절의 제안서 초안 docx(있으면 자동으로 함께)로, 이미 보낸 공고의 재공고는 "다시 올라온 공고" 한 줄로 나갑니다.
 - **조건부·부적합은 Discord에 보내지 않습니다**(부적합 2026-11-18, 조건부 2026-11-20 사용자 요청). `--with-conditional`·`--with-rejected`를 붙이거나 목록을 따로 메시지로 보내지 마세요 — 3-c절의 주간 파일로만 모읍니다.
 - 전송 로그에 오류가 있으면 `--no-files`로 한 번 더 시도하세요.
 
@@ -164,6 +198,7 @@ Discord 발송이 끝난 뒤, 적합 판정 **본공고**(사전규격 제외)�
 python sheet_export.py out out/g2b out/chungbuk out/chungnam out/mss out/bizinfo out/bizinfo_other out/nipa out/msit out/bizinfo_central out/kstartup out/agency
 ```
 - 수집하지 않았거나 판정이 없는 폴더는 알아서 건너뛰므로 **항상 이 명령 그대로** 실행하세요. `out/g2b_pre`는 넣지 않습니다. 적합이 0건이면 아무것도 하지 않습니다.
+- 2-c절의 제안서 초안 docx도 공고 폴더에 올라가고 엑셀 `제안서초안` 열에 링크가 걸립니다(스크립트가 알아서 함).
 - 엑셀에는 탭이 둘입니다 — 사람이 보는 `적합 공고`, 프로그램이 읽는 `공고내용`(아래 txt와 같은 글을 나눠 담음). 둘 다 스크립트가 알아서 채웁니다.
 - 공고 폴더마다 `공고내용.txt`(공고 기본 정보 + results.json의 `card.make`·`conditions` + 과업지시서·제안요청서·공고문 본문 전체)도 함께 올라갑니다 — 제안서 초안을 쓰는 다른 프로그램이 읽는 파일이므로, 적합 판정의 `conditions`는 공고문에 있는 사실만 정확히 적으세요. 사전규격을 거친 나라장터 본공고에 과업 문서가 없으면 사전규격의 규격서를 자동으로 받아 `(사전규격)` 표시를 붙여 넣습니다(`G2B_SERVICE_KEY` 사용).
 - 환경변수 `DRIVE_WEBAPP_URL`이 없으면 "건너뜀"만 출력하고 끝납니다 — 정상입니다. 이 주소는 비밀이므로 출력하거나 최종 응답에 적지 마세요.
@@ -179,7 +214,12 @@ python verdict_weekly.py NTIS=out 나라장터=out/g2b 나라장터사전규격=
 - 실패하면 한 번 더 실행하고, 그래도 실패하면 4절로 넘어가되 최종 응답에 "주간 파일 실패"와 오류 문구를 적으세요.
 
 ## 4. 판정 기록 저장 (필수 — `seen_state.py mark`는 수집 1건 이상인 소스만)
-다음 실행에서 같은 공고를 다시 판정하지 않도록, 이번에 판정한 공고를 `state/seen.json`에 기록하고, 낙찰 색인 `state/awards.json`, 오늘 실행 완료 표시 `state/last_run.txt`(같은 날 다시 실행돼도 중복 발송하지 않도록 — 모든 소스가 0건이어도 반드시 기록), 3-c절의 기록 `state/conditional.json`·`state/rejected.json`과 `조건부/`·`부적합/` 폴더까지 **이것들만** 커밋·푸시하세요:
+먼저 0-b절에서 회사 프로필을 고쳤다면 따로 커밋합니다(고친 게 없으면 아무것도 커밋되지 않음):
+```
+git add company_profile.md company_changes.md state/company_homepage.json state/company_sources.json
+git diff --cached --quiet || git -c user.name="ntis-routine" -c user.email="routine@x2r.kr" commit -m "company: $(python seen_state.py today) 회사 정보 갱신"
+```
+그다음, 다음 실행에서 같은 공고를 다시 판정하지 않도록, 이번에 판정한 공고를 `state/seen.json`에 기록하고, 낙찰 색인 `state/awards.json`, 오늘 실행 완료 표시 `state/last_run.txt`(같은 날 다시 실행돼도 중복 발송하지 않도록 — 모든 소스가 0건이어도 반드시 기록), 3-c절의 기록 `state/conditional.json`·`state/rejected.json`과 `조건부/`·`부적합/` 폴더까지 **이것들만** 커밋·푸시하세요:
 ```
 python seen_state.py mark --out out --source ntis
 python seen_state.py mark --out out/g2b --source g2b
@@ -200,7 +240,7 @@ git add state/seen.json state/awards.json state/last_run.txt state/conditional.j
 git diff --cached --quiet || git -c user.name="ntis-routine" -c user.email="routine@x2r.kr" commit -m "state: $(python seen_state.py today) 판정 기록"
 git pull --rebase origin main && git push origin main
 ```
-- `out/` 등 다른 파일은 절대 커밋하지 마세요. push가 실패하면 `git pull --rebase` 후 한 번 더 시도하고, 그래도 실패하면 최종 응답에 명시하세요.
+- `out/` 등 다른 파일은 절대 커밋하지 마세요(제안서 초안·회사 자료 원본·추출 글은 `out/` 안에만 둡니다). push가 실패하면 `git pull --rebase` 후 한 번 더 시도하고, 그래도 실패하면 최종 응답에 명시하세요.
 
 ## 5. 마무리
-- 최종 응답에 소스별 수집 건수(제외 건수 포함), 판정 분포, 발송 결과, 엑셀 정리 결과(추가·고침 줄 수 또는 건너뜀·실패), 조건부·부적합 주간 파일 결과(판정별 오늘 더한 건수·파일 이름), seen.json 커밋 여부를 요약하세요.
+- 최종 응답에 회사 정보 최신화 결과(변경 없음 / 반영한 것 요약 / 드라이브 건너뛴 이유), 제안서 초안 결과(만든 건수·초안 없이 나간 공고), 소스별 수집 건수(제외 건수 포함), 판정 분포, 발송 결과, 엑셀 정리 결과(추가·고침 줄 수 또는 건너뜀·실패), 조건부·부적합 주간 파일 결과(판정별 오늘 더한 건수·파일 이름), seen.json 커밋 여부를 요약하세요.
