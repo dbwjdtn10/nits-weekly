@@ -58,12 +58,13 @@ def log(msg: str) -> None:
 
 
 # --------------------------------------------------------------------------- keywords
-KW_SECTIONS = ("strong", "include", "weak", "exclude", "class_include", "class_exclude")
+KW_SECTIONS = ("strong", "include", "weak", "exclude", "ignore", "class_include", "class_exclude")
 
 
 def load_keywords(path: Path) -> dict[str, list[str]]:
     """[strong] 단독 통과 + 제목 제외어 무시, [include] 단독 통과, [weak] 다른 키워드와 함께일 때만 통과,
-    [exclude] 하나라도 있으면 제외, [class_include]/[class_exclude] 공공조달분류(중분류·세분류)로 무조건 통과/제외."""
+    [exclude] 하나라도 있으면 제외, [class_include]/[class_exclude] 공공조달분류(중분류·세분류)로 무조건 통과/제외,
+    [ignore] 매칭 전에 제목에서 지울 말(예: "수행사"의 "행사" 오탐 방지)."""
     kw: dict[str, list[str]] = {s: [] for s in KW_SECTIONS}
     if not path.exists():
         return kw
@@ -94,6 +95,8 @@ def match_keywords(text: str, kw: dict[str, list[str]], classes: tuple[str, ...]
     if cls_bad:
         return [], [f"분류:{c}" for c in cls_bad], False
     cls_ok = [f"분류:{c}" for c in kw.get("class_include", []) if c in cls]
+    for k in kw.get("ignore", []):
+        text = _kw_regex(k).sub(" ", text)
     strong = [k for k in kw.get("strong", []) if _kw_regex(k).search(text)]
     inc = [k for k in kw["include"] if _kw_regex(k).search(text)]
     weak = [k for k in kw["weak"] if _kw_regex(k).search(text)]
