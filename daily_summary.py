@@ -21,7 +21,7 @@ import os
 import sys
 from pathlib import Path
 
-from discord_post import is_repost, log, send, today_kst
+from discord_post import is_partner, is_repost, log, send, today_kst
 
 
 def main() -> int:
@@ -31,7 +31,7 @@ def main() -> int:
     ap.add_argument("--webhook", default=os.environ.get("DISCORD_WEBHOOK_URL", ""))
     a = ap.parse_args()
 
-    parts, problems, n_fit, n_repost = [], [], 0, 0
+    parts, problems, n_fit, n_repost, n_partner = [], [], 0, 0, 0
     for spec in a.sources:
         label, _, folder = spec.partition("=")
         out = Path(folder)
@@ -50,7 +50,9 @@ def main() -> int:
             problems.append(f"{label} 미판정")
             continue
         for r in json.loads(res_p.read_text("utf-8")).get("items", []):
-            if r.get("verdict") == "적합":
+            if is_partner(r):   # 협력형은 적합 수에 넣지 않고 따로 센다 (discord_post.py가 따로 보냄)
+                n_partner += 1
+            elif r.get("verdict") == "적합":
                 if is_repost(ann.get(str(r["uid"]), {}), r):
                     n_repost += 1
                 else:
@@ -60,6 +62,8 @@ def main() -> int:
     body = f"{' · '.join(parts)}건 중 적합 **{n_fit}건**" if parts else "신규 공고 없음"
     if n_repost:
         body += f" (+ 이미 보낸 공고의 본공고·재공고 {n_repost}건)"
+    if n_partner:
+        body += f" · 🤝 협력형 **{n_partner}건**"
     line = f"📋 {d.month}/{d.day} 공고 확인 — {body}"
     if problems:
         line += f" (⚠ {', '.join(problems)})"

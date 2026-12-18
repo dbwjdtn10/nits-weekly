@@ -13,11 +13,15 @@
            "conditions": ["핵심 자격/조건 요약", ...],
            "action": "다음 액션 제안(선택)",
            "card": {"make": "만들 것"},   # 적합만 — 제목·마감·예산·기관 줄 아래 표시
-           "changes": "재공고에서 바뀐 점(선택)"}
+           "changes": "재공고에서 바뀐 점(선택)",
+           "partner": {...}}   # 협력형만 (조건부) — 아래 참고
         ]
       }
   announcements.json 항목에 repost_of(이미 판정한 같은 공고)가 있고 이전·이번 모두 적합이면
   카드 대신 "다시 올라온 공고" 한 줄로 보낸다.
+  협력형 공고(공장·다른 업체가 신청 주체이고 X2R은 SW 공급사·외주로 들어가는 공고, company_profile.md 6-6)는
+  판정이 조건부여도 partner 필드가 있으면 적합과 나눠 "<제목> 협력형" 메시지로 따로 보낸다 (사전규격이 따로 나가듯) — 함께 갈 업체 요건과 함께:
+      "partner": {"role": "X2R 역할", "factory": ["공장(도입기업) 요건", ...], "others": ["협력업체(로봇 SI 등) 요건", ...]}
 환경변수:
   DISCORD_WEBHOOK_URL   (필수)
 사용:
@@ -110,6 +114,8 @@ def end_date(s: str) -> dt.date | None:
 # 검토 카드 항목 (results.json의 card 필드) — 마감·예산·기관 줄과 '만들 것'만 보면 자세히 볼지 정할 수 있어
 # 나머지 항목(비슷한 실적·평가·확인할 점·판정 근거)은 읽는 데 방해만 된다는 피드백으로 뺐다
 CARD_FIELDS = [("make", "📦 만들 것")]
+# 협력형 카드 (results.json의 partner 필드) — 받는 사람이 같이 갈 공장·업체를 바로 떠올릴 수 있게 요건만
+PARTNER_FIELDS = [("role", "🧩 X2R 역할"), ("factory", "🏭 공장(도입기업) 요건"), ("others", "🤝 협력업체 요건")]
 
 
 MAX_ZIP = 9 * 1024 * 1024   # 공고 첨부 zip 상한 (Discord 무료 서버 업로드 한도 10MB)
@@ -210,6 +216,23 @@ def card_text(it: dict, r: dict, meta: str) -> str:
     return "\n".join(out)
 
 
+def partner_text(it: dict, r: dict, meta: str) -> str:
+    """협력형 공고 한 건: 제목 링크, 마감·금액·기관, X2R 역할과 함께 갈 업체 요건."""
+    out = [f"🤝 **[{trunc(it.get('title', '?'), 90)}]({it['ntis_url']})**", meta]
+    pt = r.get("partner") or {}
+    for key, label in PARTNER_FIELDS:
+        v = pt.get(key)
+        if isinstance(v, list):
+            v = " · ".join(x for x in v if x)
+        if v:
+            out.append(f"> {label}: {trunc(v, 330)}")
+    return "\n".join(out)
+
+
+def is_partner(r: dict) -> bool:
+    return r.get("verdict") in ("적합", "조건부") and bool((r.get("partner") or {}).get("factory") or (r.get("partner") or {}).get("others"))
+
+
 def period_line(it: dict) -> str:
     """공고일과 접수(입찰) 기간 한 줄 — 사전규격은 등록일과 의견등록 마감."""
     if it.get("source") == "g2b_pre":
@@ -301,7 +324,8 @@ def main() -> int:
     order = {"적합": 0, "조건부": 1, "부적합": 2}
     judged = sorted(results.values(), key=lambda r: (order.get(r.get("verdict"), 9), -float(r.get("score", 0) or 0)))
     send_set = {v.strip() for v in a.send.split(",") if v.strip()}
-    picked = [r for r in judged if r.get("verdict") in send_set]
+    partners = [r for r in judged if is_partner(r) and str(r["uid"]) in items]   # 협력형은 판정과 관계없이 따로 보낸다
+    picked = [r for r in judged if r.get("verdict") in send_set and r not in partners]
     reposts = [r for r in picked if is_repost(items.get(str(r["uid"]), {}), r)]
     picked = [r for r in picked if r not in reposts]
     n_fit = sum(1 for r in judged if r.get("verdict") == "적합")
@@ -313,7 +337,7 @@ def main() -> int:
     # 조건부·부적합은 기본적으로 보내지 않는다 — verdict_weekly.py가 주간 파일로 모은다 (--with-conditional / --with-rejected로 첨부)
     attach_set = ({"조건부"} if a.with_conditional else set()) | ({"부적합"} if a.with_rejected else set())
     attachable = [r for r in judged if r.get("verdict") in attach_set - send_set]
-    if not picked and not reposts and not attachable and not a.send_empty:
+    if not picked and not reposts and not partners and not attachable and not a.send_empty:
         log(f"발송 생략: 보낼 판정 없음 (수집 {len(items)}건, 조건부 {n_cond}건·부적합 {len(rejected)}건은 Discord에 보내지 않음)")
         return 0
 
@@ -372,11 +396,23 @@ def main() -> int:
                 changes = r.get("changes") or ""
                 lines.append(f"• [{trunc(it.get('title','?'), 80)}]({it['ntis_url']}) — {short_date(it['repost_of'].get('judged_at', ''))} 발송분\n"
                              f"　{meta_line(it, r)}" + (f"\n　변경: {trunc(changes, 160)}" if changes else ""))
+        # 협력형: 공장·다른 업체가 신청하고 X2R은 SW 공급사·외주로 들어가는 공고 — 적합과 나눠 별도 메시지로 (사전규격처럼)
+        plines: list[str | tuple[str, list[Path]]] = []
+        if partners:
+            partners.sort(key=days_left, reverse=True)
+            for r in partners:
+                it = items[str(r["uid"])]
+                txt = partner_text(it, r, meta_line(it, r))
+                zpath, names, missed = (None, [], []) if a.no_files else bundle_docs(it, out)
+                if missed:
+                    txt += "\n> 📎 못 담은 파일은 링크로: " + " · ".join(
+                        f"[{trunc(x['name'], 40)}]({x['url']})" if x.get("url") else trunc(x["name"], 40) for x in missed[:5])
+                plines.append((txt, [zpath]) if zpath else txt)
         # --with-conditional / --with-rejected를 줄 때만 그 판정 목록을 텍스트 파일로 만들어
         # 마지막 메시지에 첨부 (클릭하면 Discord 안에서 열림)
         files: list[Path] = []
         for verdict in ("조건부", "부적합"):
-            rs = [r for r in judged if r.get("verdict") == verdict and verdict not in send_set]
+            rs = [r for r in judged if r.get("verdict") == verdict and verdict not in send_set and r not in partners]
             if not rs or verdict not in attach_set:
                 continue
             f = out / f"{verdict}_{date_from}_{date_to}.txt"
@@ -384,26 +420,33 @@ def main() -> int:
             f.write_text(verdict_txt(verdict, rs, items, a.title, date_from, date_to, grouped), "utf-8")
             files.append(f)
         # 2000자 단위로 나눠 보내되, 공고 첨부가 있는 카드는 그 카드에서 메시지를 끊어 파일이 카드 바로 아래 붙게 한다
-        chunks: list[tuple[str, list[Path]]] = []
-        buf = head
-        for ln in lines:
-            txt, docs = ln if isinstance(ln, tuple) else (ln, [])
-            if len(buf) + len(txt) + 2 > 1900:
-                chunks.append((buf, []))
-                buf = ""
-            buf += ("\n\n" + txt) if buf else txt
-            if docs:
-                chunks.append((buf, docs))
-                buf = ""
-        if buf or not chunks:
-            chunks.append((buf, []))
-        if files:   # 목록 txt는 마지막 메시지에
+        def split(first: str, body: list) -> list[tuple[str, list[Path]]]:
+            out_: list[tuple[str, list[Path]]] = []
+            buf = first
+            for ln in body:
+                txt, docs = ln if isinstance(ln, tuple) else (ln, [])
+                if len(buf) + len(txt) + 2 > 1900:
+                    out_.append((buf, []))
+                    buf = ""
+                buf += ("\n\n" + txt) if buf else txt
+                if docs:
+                    out_.append((buf, docs))
+                    buf = ""
+            if buf or not out_:
+                out_.append((buf, []))
+            return out_
+
+        # 적합(재공고 포함) 묶음 → 협력형 묶음 순서. 적합이 없고 협력형만 있으면 적합 제목 줄은 보내지 않는다
+        chunks = split(head, lines) if (lines or files or not plines) else []
+        if files:   # 목록 txt는 적합 묶음 마지막 메시지에
             c, docs = chunks[-1]
             chunks[-1] = (c, docs + files)
+        if plines:
+            chunks += split(f"**{a.title} 협력형** — {len(partners)}건", plines)
         for c, fs in chunks:
             send(a.webhook, {"content": c, "allowed_mentions": {"parse": []}}, fs or None, dry=a.dry_run)
-        sent = {"조건부": n_cond, "부적합": len(rejected)}
-        log(f"완료: 적합 {len(picked)}건 + 재공고 {len(reposts)}건 발송"
+        sent = {"조건부": n_cond - sum(1 for r in partners if r.get("verdict") == "조건부"), "부적합": len(rejected)}
+        log(f"완료: 적합 {len(picked)}건 + 재공고 {len(reposts)}건 + 협력형 {len(partners)}건 발송"
             + "".join(f" / {v} {n}건 " + ("txt 첨부" if v in attach_set else "보내지 않음") for v, n in sent.items()))
         return 0
 

@@ -50,8 +50,11 @@ def title_key(t: str) -> tuple[frozenset, str]:
     """제목 → (차수 집합, 정규화 본문). 말머리·연도·지역명·'모집 공고'·'(수정)' 등을 떼어 게시처·재공고마다 다른 표기를 맞춘다.
     차수(2차, 3차)는 다른 공고를 가르는 핵심이라 따로 비교한다."""
     t = re.sub(r"^\s*(\[[^\]]*\]\s*)+", "", t or "")          # [충북] 같은 말머리
+    # 사업연도는 떼되 기억해 둔다 — 둘 다 연도가 있고 다르면 다른 공고 (2026-12-18: "2027년 스마트공장 구축지원사업"이
+    # "[경기] 파주시 2026년 스마트공장 구축지원사업"의 중복으로 빠짐). 'y'를 붙여 차수와 같은 집합에 넣는다
+    years = {"y" + (full or short)[-2:] for full, short in re.findall(r"(?<!\d)(20\d{2})(?!\d)|(?<!\d)(\d{2})\s*년", t)}
     t = re.sub(r"(20\d{2}|\d{2})\s*년도?", "", t)
-    ords = frozenset(re.findall(r"제?\s*(\d+)\s*차", t))
+    ords = frozenset(re.findall(r"제?\s*(\d+)\s*차", t)) | years
     t = re.sub(r"제?\s*\d+\s*차", "", t)
     t = re.sub(r"충청북도|충청남도|충북|충남|수혜기업|참여기업|모집|재공고|공고|안내|수정|긴급", "", t)
     return ords, re.sub(r"[^0-9A-Za-z가-힣]", "", t)
@@ -64,7 +67,10 @@ def _bigrams(s: str) -> set[str]:
 def same_title(a: tuple[frozenset, str], b: tuple[frozenset, str]) -> bool:
     """title_key 둘이 같은 공고인지. 너무 짧은 제목(8자 미만)은 비교하지 않는다."""
     (oa, na), (ob, nb) = a, b
-    if oa != ob or len(na) < 8 or len(nb) < 8:
+    ya, yb = {x for x in oa if x.startswith("y")}, {x for x in ob if x.startswith("y")}
+    if oa - ya != ob - yb or len(na) < 8 or len(nb) < 8:
+        return False
+    if ya and yb and not ya & yb:   # 사업연도가 다르면 다른 공고 (한쪽에만 연도가 있으면 비교하지 않음)
         return False
     # seen.json 제목은 80자에서 잘려 있고, 재공고는 끝에 '용역'이 붙기도 하므로 앞부분 포함도 같은 공고로 본다
     if na == nb or (min(len(na), len(nb)) >= 20 and (na.startswith(nb) or nb.startswith(na))):

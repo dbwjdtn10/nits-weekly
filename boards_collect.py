@@ -960,7 +960,8 @@ class SmartFactory:
             start, end = period(p.get("rcptYmdDa2001") or "")
             rows.append(board_row(self, f"sf-{p['pbancId']}", p.get("pbancNm") or "", p.get("pbancYmd") or "", "사업공고",
                                   start=start, end=end, period_text=clean_ws(p.get("rcptYmdDa2001") or ""),
-                                  status="종료" if str(p.get("rcptStts")) == "3" else "", sn=p.get("pbancSn") or 1,
+                                  status="종료" if str(p.get("rcptStts")) == "3" else "",
+                                  sn=1 if p.get("pbancSn") is None else p["pbancSn"],   # 통합공고(U-)는 0번
                                   program=p.get("bizClsfYrNm") or ""))
         return rows
 

@@ -82,6 +82,8 @@ def collect(specs: list[str], verdict: str) -> dict[str, list[dict]]:
             if verdict == "조건부":
                 e.update(conditions=r.get("conditions") or [], action=r.get("action", ""),
                          budget=r.get("budget") or it.get("budget") or "")
+                if r.get("partner"):   # 협력형 — 함께 갈 업체 요건 (discord_post.py가 Discord에도 따로 보냄)
+                    e["partner"] = r["partner"]
             found.setdefault(label, []).append(e)
     return found
 
@@ -129,6 +131,12 @@ def render(store: dict, mon: dt.date, verdict: str) -> tuple[str, int]:
                     out.append(f"   제안 액션: {e['action']}")
                 if e.get("budget"):
                     out.append(f"   금액: {e['budget']}")
+                pt = e.get("partner") or {}
+                for key, label in (("role", "🤝 협력형 — X2R 역할"), ("factory", "공장(도입기업) 요건"),
+                                   ("others", "협력업체 요건")):
+                    v = pt.get(key)
+                    if v:
+                        out.append(f"   {label}: {'; '.join(v) if isinstance(v, list) else v}")
                 if e.get("url"):
                     out.append(f"   링크: {e['url']}")
                 out.append("")
