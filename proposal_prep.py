@@ -25,6 +25,7 @@ from sheet_export import notice_text, prespec_docs
 
 HOMEPAGE = Path("state/company_homepage.json")
 PENDING_HOMEPAGE = Path("out/company/homepage.pending.json")   # 오늘 company_sync.py scan이 받은 최신본
+LIBRARY = Path("out/company/proposal_library.md")   # 드라이브 회사자료/제안서공통자료 — company_sync.py scan이 매 실행 받아 둠 (공개 저장소에 두지 않음)
 
 SECTIONS = [
     # 공고가 정해 둔 제안서 목차(보통 별첨)는 가장 중요해 따로, 길게 — 앞쪽 문서 목차에 상한을 다 쓰지 않도록
@@ -98,7 +99,9 @@ def reference_md(it: dict, r: dict, text: str, kind: str) -> str:
           f"- 출처: {it.get('source', '')} · {it.get('ntis_url', '')}",
           f"- 판정 점수 {r.get('score', '-')} · 사유: {r.get('reason', '')}",
           f"- 만들 것(판정 때 요약): {(r.get('card') or {}).get('make', '-')}",
-          "- 회사 정보: company_profile.md (1~5절), 아래 유사 실적 후보", ""]
+          "- 회사 정보: company_profile.md (1~5절), 아래 유사 실적 후보"
+          + (f", **제안서 공통 자료 `{LIBRARY.as_posix()}`** (인력·재무·실적 상세·재사용 문단 — PROPOSAL_GUIDE.md 1절)" if LIBRARY.is_file()
+             else " (제안서 공통 자료 없음 — 드라이브 회사자료 폴더에 제안서공통자료를 두면 인력·실적 빈칸이 줄어듦)"), ""]
     for title, pat, cap in SECTIONS:
         seg = windows(text, pat, cap, WINDOW_AFTER_TOC if "작성목차" in title else WINDOW_AFTER)
         md += [f"## 공고문 발췌: {title}", "", seg or "(공고문에서 찾지 못함 — 공고내용.txt를 직접 확인하고, 없으면 초안의 '확인 필요 사항'에 적는다)", ""]
@@ -128,7 +131,7 @@ def main() -> int:
         items = {it["uid"]: it for it in json.loads((o / "announcements.json").read_text("utf-8"))["items"]}
         for r in json.loads((o / "results.json").read_text("utf-8")).get("items", []):
             it = items.get(str(r.get("uid")))
-            if not it or r.get("verdict") != "적합" or is_repost(it, r) or (it.get("repost_of") or {}).get("source") == "g2b_pre":
+            if not it or r.get("verdict") != "적합" or is_repost(it, r):   # 이전 판정도 적합이면 그때 초안이 나감 (사전규격 조건부 → 본공고 적합은 여기서 처음 만듦)
                 continue
             d = proposal_dir(o, it["uid"])
             d.mkdir(parents=True, exist_ok=True)

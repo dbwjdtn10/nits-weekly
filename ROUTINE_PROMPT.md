@@ -19,7 +19,8 @@ python -c "import requests, pypdf, olefile, cryptography, openpyxl, docx; print(
 ```
 python company_sync.py scan --out out/company
 ```
-- 홈페이지(x2r.kr 연혁·회사소개·포트폴리오 CSV)와 공유 드라이브 회사 자료 폴더(`drive_webapp.gs`의 `COMPANY_FOLDERS`)에서 **지난 기록 이후 바뀐 것만** 찾습니다. 마지막 줄이 `변경 없음`이면 이 절을 끝내고 1절로 갑니다(드라이브를 건너뛴 이유만 최종 응답에 적기).
+- 홈페이지(x2r.kr 연혁·회사소개·포트폴리오 CSV)와 공유 드라이브 회사 자료 폴더(사업공고 폴더 아래 `회사자료` 폴더, 또는 `drive_webapp.gs`의 `COMPANY_FOLDERS`)에서 **지난 기록 이후 바뀐 것만** 찾습니다. 마지막 줄이 `변경 없음`이면 이 절을 끝내고 1절로 갑니다(드라이브를 건너뛴 이유만 최종 응답에 적기).
+- `scan`은 변경 여부와 상관없이 회사자료 폴더의 `제안서공통자료` 파일(md·docx·hwp·pdf)을 `out/company/proposal_library.md`로 매번 받아 둡니다. 이 파일은 2-c절 제안서 초안의 회사 사실 근거로만 쓰고, 내용(인력·재무)을 `company_profile.md`나 커밋 파일에 옮기지 마세요(공개 저장소).
 - `변경 있음`이면 `out/company/changes.md`를 읽고 `company_profile.md`와 대조합니다. 드라이브 파일은 줄에 적힌 `drive_text/…md`를 읽고, "글자 추출 안 됨"인 스캔본·사진은 그 원본 경로를 **Read 도구로 열어** 확인하세요.
 - 고칠 수 있는 범위 — **1~5절만**. 원천에 있는 사실만 짧게 넣고 괄호로 출처(x2r.kr/about, 드라이브 파일 이름 등)를 답니다.
   - 홈페이지 새 프로젝트·연혁·회사소개 → 2절 표(대표 실적·역량), 3절(연혁·인증·특허·사업장), 4절(고객·파트너). 진행중 과제는 "진행중"으로 표시.

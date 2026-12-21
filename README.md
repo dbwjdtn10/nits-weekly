@@ -36,7 +36,7 @@
 | `drive_webapp.gs` | 위 스크립트가 호출하는 Google Apps Script 웹앱 원본 — 아래 "구글 드라이브 연결" 참고 |
 | `seen_state.py` / `state/seen.json` | 이미 판정한 공고 기록. 수집기가 자동으로 제외하며, routine이 매일 커밋 |
 | `company_profile.md` | **X2R 프로필 + 판정 규칙** — 판정 품질을 좌우하므로 꼼꼼히 유지. 1~5절(회사 정보)은 routine이 `company_sync.py` 결과로 고치고, 6절(판정 규칙)은 사람만 고친다 |
-| `company_sync.py` / `state/company_homepage.json`·`state/company_sources.json` / `company_changes.md` | **회사 정보 최신화** — `scan`: 홈페이지(x2r.kr 연혁·About·포트폴리오 원본 `X2R Projects.csv`)와 공유 드라이브 회사 자료 폴더(`drive_webapp.gs`의 `COMPANY_FOLDERS`, 하위 폴더 포함 — PDF·HWP·DOCX·XLSX·구글 문서·스캔 이미지)에서 지난 기록 이후 바뀐 것만 `out/company/changes.md`로 정리 → routine의 Claude가 프로필 1~5절에 반영하고 `company_changes.md`에 이력·판정 규칙 검토 제안을 남김 → `commit`(기준 기록) → `notify`(Discord 알림). 5절 자격은 드라이브 증빙 원본으로만 고친다. state에는 홈페이지 정리본(공개 정보)과 드라이브 파일의 수정시각·크기만 남고 내용은 커밋하지 않는다 |
+| `company_sync.py` / `state/company_homepage.json`·`state/company_sources.json` / `company_changes.md` | **회사 정보 최신화** — `scan`: 홈페이지(x2r.kr 연혁·About·포트폴리오 원본 `X2R Projects.csv`)와 공유 드라이브 회사 자료 폴더(사업공고 폴더 아래 `회사자료` 폴더 자동 인식 — 또는 `drive_webapp.gs`의 `COMPANY_FOLDERS`, 하위 폴더 포함 — PDF·HWP·DOCX·XLSX·구글 문서·스캔 이미지)에서 지난 기록 이후 바뀐 것만 `out/company/changes.md`로 정리 → routine의 Claude가 프로필 1~5절에 반영하고 `company_changes.md`에 이력·판정 규칙 검토 제안을 남김 → `commit`(기준 기록) → `notify`(Discord 알림). 5절 자격은 드라이브 증빙 원본으로만 고친다. state에는 홈페이지 정리본(공개 정보)과 드라이브 파일의 수정시각·크기만 남고 내용은 커밋하지 않는다 |
 | `proposal_prep.py` / `PROPOSAL_GUIDE.md` / `proposal_build.py` | **적합 공고 제안서 초안** — `proposal_prep.py`가 적합 공고마다 `<수집 폴더>/proposal/<uid>/`에 `공고내용.txt`(전문)와 `참고.md`(문서 종류, 공고가 정한 제안서 목차·평가항목·배점·분량·제출 서류·요구사항 발췌, 포트폴리오 유사 실적 후보)를 만들고 → Claude가 `PROPOSAL_GUIDE.md`대로 `제안서초안.md`(공고 목차 준수, 요구사항·평가항목 대응표, 확인 필요 사항, 근거 없는 숫자는 `[담당자 기재]`)를 쓰고 → `proposal_build.py`가 docx(빈칸 노란 형광)로 바꾼다. `discord_post.py`가 카드에, `sheet_export.py`가 드라이브 공고 폴더와 엑셀 `제안서초안` 열에 붙인다. 재공고·사전규격의 본공고는 건너뜀 |
 | `ROUTINE_PROMPT.md` | 클라우드 routine에 넣는 프롬프트 원본 |
 
@@ -105,7 +105,7 @@ claude.ai/code → 입력창 위 구름 아이콘(환경 이름) → Default 위
 4. 위쪽 함수 선택에서 `setup`을 고르고 **실행** → 권한 검토 → 계정 선택 → "고급" → "(안전하지 않음)으로 이동" → 허용. 실행 로그에 `연결된 폴더: (폴더 이름)`이 나오면 정상.
 5. **배포 → 새 배포** → 유형 **웹 앱** → 실행 계정 **나**, 액세스 권한 **모든 사용자** → 배포 → **웹 앱 URL**(`.../exec`) 복사.
 6. 그 URL을 클라우드 환경변수 `DRIVE_WEBAPP_URL`과 로컬 `test.env`(`DRIVE_WEBAPP_URL=...`)에 넣는다.
-7. (회사 정보 최신화) 맨 위 `COMPANY_FOLDERS`에 회사 자료 폴더 링크를 넣는다 — 사업자등록증·직접생산확인증명서·SW사업자 확인서·인증서·회사소개서·실적 목록 등이 있는 폴더(여러 개 가능, 공유 드라이브 폴더도 됨). 웹앱은 이 폴더 밖 파일의 내용은 내주지 않는다. 저장 → `setup` 다시 실행(구글 문서 내보내기용 권한 승인이 한 번 더 뜸) → 배포 관리에서 새 버전으로 재배포. 비워 두면 홈페이지만 확인한다. Discord 웹훅처럼 주소를 아는 사람은 그 폴더에 파일을 올릴 수 있으므로 공유하지 않는다.
+7. (회사 정보 최신화) 사업공고 폴더(`FOLDER`) 안에 **`회사자료`** 폴더를 만들면 웹앱이 자동으로 읽는다(`COMPANY_FOLDERS`를 비워 둔 경우). 거기에 **`제안서공통자료`**(md·docx·hwp·pdf, 이름이 이것으로 시작)를 두면 루틴이 매 실행 `out/company/proposal_library.md`로 받아 제안서 초안에 쓴다 — 인력 이력·재무처럼 공개 저장소에 둘 수 없는 회사 사실은 여기에. 로컬에서 올릴 때는 `python company_sync.py put --file <파일>`(같은 이름은 교체). 다른 폴더를 쓰려면 맨 위 `COMPANY_FOLDERS`에 회사 자료 폴더 링크를 넣는다 — 사업자등록증·직접생산확인증명서·SW사업자 확인서·인증서·회사소개서·실적 목록 등이 있는 폴더(여러 개 가능, 공유 드라이브 폴더도 됨). 웹앱은 이 폴더 밖 파일의 내용은 내주지 않는다. 저장 → `setup` 다시 실행(구글 문서 내보내기용 권한 승인이 한 번 더 뜸) → 배포 관리에서 새 버전으로 재배포. 비워 두면 홈페이지만 확인한다. Discord 웹훅처럼 주소를 아는 사람은 그 폴더에 파일을 올릴 수 있으므로 공유하지 않는다.
 - 코드를 고치면 **배포 → 배포 관리 → 수정(연필) → 버전: 새 버전**으로 다시 배포해야 반영된다 (URL은 그대로).
 
 ## NTIS 사이트 메모 (2026-09 기준)

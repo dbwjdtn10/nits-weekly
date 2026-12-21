@@ -4,8 +4,11 @@
  */
 const FOLDER = '여기에 드라이브 폴더 링크를 붙여 넣으세요';   // 예: https://drive.google.com/drive/folders/1AbC...
 
-// 회사 정보 최신화(company_sync.py)가 읽는 회사 자료 폴더 — 사업자등록증·직접생산확인증명서·SW사업자 확인서·인증서·회사소개서·
-// 실적 목록 등이 있는 폴더 링크를 넣는다(여러 개 가능, 하위 폴더 포함). 웹앱은 이 폴더들 밖의 파일 내용은 내주지 않는다.
+// 회사 정보 최신화(company_sync.py)와 제안서 초안이 읽는 회사 자료 폴더 — 사업자등록증·직접생산확인증명서·인증서·회사소개서·
+// 예전 제안서·사업계획서·제안서공통자료 등. 기본은 위 FOLDER 아래 '회사자료' 폴더(하위 폴더 포함)를 자동으로 쓴다.
+// 다른 곳의 폴더를 쓰려면 아래에 링크를 넣는다(여러 개 가능 — 넣으면 '회사자료' 자동 인식 대신 이것만 쓴다).
+// 웹앱은 이 폴더들 밖의 파일 내용은 내주지 않는다.
+const COMPANY_SUB = '회사자료';
 const COMPANY_FOLDERS = [
   // 'https://drive.google.com/drive/folders/...',
 ];
@@ -31,7 +34,9 @@ function noticeFolder_(root, name) {
 /** 처음 한 번 실행해 권한을 승인한다. 실행 로그에 폴더 이름이 나오면 연결된 것. */
 function setup() {
   Logger.log('연결된 폴더: ' + root_().getName());
-  companyRoots_().forEach(f => Logger.log('회사 자료 폴더: ' + f.getName()));
+  const roots = companyRoots_();
+  roots.forEach(f => Logger.log('회사 자료 폴더: ' + f.getName()));
+  if (!roots.length) Logger.log('회사 자료 폴더 없음 — 위 폴더 안에 \'' + COMPANY_SUB + '\' 폴더를 만들면 자동으로 읽는다');
   UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/about?fields=user', {headers: {Authorization: 'Bearer ' + ScriptApp.getOAuthToken()}});   // 구글 문서 내보내기 권한 승인용
 }
 
@@ -40,7 +45,10 @@ function folderId_(link) {
 }
 
 function companyRoots_() {
-  return COMPANY_FOLDERS.filter(String).map(u => DriveApp.getFolderById(folderId_(u)));
+  const set = COMPANY_FOLDERS.filter(String);
+  if (set.length) return set.map(u => DriveApp.getFolderById(folderId_(u)));
+  const it = root_().getFoldersByName(COMPANY_SUB);
+  return it.hasNext() ? [it.next()] : [];
 }
 
 /** 회사 자료 폴더 아래 파일 전부 (경로 포함) */
@@ -61,7 +69,7 @@ function walk_(folder, path, out, depth) {
 
 /** 파일이 회사 자료 폴더(하위 포함) 안에 있는지 — 웹앱 주소만 알면 누구나 부를 수 있어 다른 파일은 내주지 않는다 */
 function inCompany_(file) {
-  const roots = COMPANY_FOLDERS.filter(String).map(folderId_);
+  const roots = companyRoots_().map(f => f.getId());
   const stack = [];
   let it = file.getParents();
   while (it.hasNext()) stack.push(it.next());
@@ -132,9 +140,10 @@ function handle_(q) {
     }
   }
   if (q.action === 'company_list') {   // 회사 자료 폴더의 파일 목록 (company_sync.py가 바뀐 파일만 골라 받는다)
-    if (!COMPANY_FOLDERS.filter(String).length) return {unset: true, files: []};
+    const roots = companyRoots_();
+    if (!roots.length) return {unset: true, files: []};
     const out = [];
-    companyRoots_().forEach(f => walk_(f, f.getName(), out, 0));
+    roots.forEach(f => walk_(f, f.getName(), out, 0));
     return {files: out};
   }
   if (q.action === 'company_get') {    // 회사 자료 한 개 내려받기
@@ -149,6 +158,16 @@ function handle_(q) {
     }
     if (f.getSize() > 20 * 1024 * 1024) return {skipped: '20MB 초과'};
     return {name: f.getName(), b64: Utilities.base64Encode(f.getBlob().getBytes())};
+  }
+  if (q.action === 'company_put') {    // 회사 자료 폴더 맨 위에 파일 올리기(같은 이름은 새것으로 교체) — 제안서공통자료 등
+    const roots = companyRoots_();
+    if (!roots.length) throw new Error('회사 자료 폴더 없음');
+    const name = String(q.name || '').replace(/[\\/]/g, '_');
+    if (!name) throw new Error('파일 이름 없음');
+    const old = roots[0].getFilesByName(name);
+    while (old.hasNext()) old.next().setTrashed(true);
+    const blob = Utilities.newBlob(Utilities.base64Decode(q.b64), q.mime || 'text/markdown', name);
+    return {url: roots[0].createFile(blob).getUrl()};
   }
   throw new Error('알 수 없는 요청: ' + q.action);
 }

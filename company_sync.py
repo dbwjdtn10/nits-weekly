@@ -8,7 +8,7 @@
 
 원천
   - 홈페이지 (공개): 연혁 https://x2r.kr/ · 회사소개 /about · 포트폴리오 "X2R Projects.csv"(projects 페이지가 읽는 원본 데이터)
-  - 공유 드라이브: drive_webapp.gs의 COMPANY_FOLDERS 폴더(하위 폴더 포함) — 사업자등록증·직접생산확인증명서·SW사업자 확인서·
+  - 공유 드라이브: 사업공고 폴더 아래 '회사자료' 폴더(하위 폴더 포함, drive_webapp.gs의 COMPANY_FOLDERS로 바꿀 수 있음) — 사업자등록증·직접생산확인증명서·SW사업자 확인서·
     인증서·회사소개서·실적 목록 등. DRIVE_WEBAPP_URL이 없거나 웹앱이 예전 버전(회사 자료 기능 없음)이면 이 부분만 건너뛴다.
 기록
   - state/company_homepage.json : 홈페이지 정리본(공개 정보). 다음 비교 기준이자 제안서 초안의 유사 실적 목록(proposal_prep.py)
@@ -174,6 +174,34 @@ def file_key(f: dict) -> str:
     return f"{f.get('modified', '')}|{f.get('size', '')}"
 
 
+LIB_RX = re.compile(r"^제안서\s*공통\s*자료")   # 회사자료 폴더의 제안서 공통 자료 — 바뀌었든 아니든 매 실행 받아 둔다(공개 저장소에 두지 않으려고)
+LIB_NAME = "proposal_library.md"
+
+
+def fetch_library(drive, libs: list[dict], out: Path) -> None:
+    """제안서공통자료(.md/.txt/.docx/구글 문서)를 out/proposal_library.md로 받아 둔다. 제안서 초안(PROPOSAL_GUIDE.md)이 읽는다."""
+    if not libs:
+        log("제안서공통자료: 회사자료 폴더에 없음 — 초안은 company_profile.md만으로 씀")
+        return
+    f = max(libs, key=lambda x: x.get("modified", ""))
+    try:
+        g = drive.call(action="company_get", id=f["id"])
+        if g.get("skipped"):
+            raise RuntimeError(g["skipped"])
+        raw = base64.b64decode(g["b64"])
+        name = g.get("name") or f["name"]
+        if Path(name).suffix.lower() in (".md", ".txt"):
+            text = raw.decode("utf-8", "replace")
+        else:
+            tmp = out / ("_lib" + Path(name).suffix.lower())
+            tmp.write_bytes(raw)
+            text = nc.extract_text(tmp)
+        (out / LIB_NAME).write_text(text, "utf-8")
+        log(f"제안서공통자료: {f.get('path', '')}/{f['name']} → {(out / LIB_NAME).as_posix()} ({len(text):,}자)")
+    except Exception as e:  # noqa: BLE001
+        log(f"제안서공통자료 받기 실패: {str(e)[:150]}")
+
+
 def scan_drive(out: Path, old: dict) -> tuple[list[str], dict, str]:
     """반환: (changes.md 줄, 새 기준, 건너뛴 이유)"""
     drive, why = drive_client()
@@ -187,8 +215,9 @@ def scan_drive(out: Path, old: dict) -> tuple[list[str], dict, str]:
             return [], old, "웹앱이 예전 버전 — drive_webapp.gs를 새로 붙여 넣고 '새 버전'으로 재배포해야 함"
         return [], old, f"목록 실패: {msg[:150]}"
     if d.get("unset"):
-        return [], old, "drive_webapp.gs의 COMPANY_FOLDERS가 비어 있음"
-    files = {f["id"]: f for f in d.get("files", [])}
+        return [], old, "드라이브 사업공고 폴더 아래 '회사자료' 폴더가 없음 (또는 drive_webapp.gs의 COMPANY_FOLDERS 확인)"
+    files = {f["id"]: f for f in d.get("files", []) if not LIB_RX.match(f["name"])}
+    fetch_library(drive, [f for f in d.get("files", []) if LIB_RX.match(f["name"])], out)
     new = {i: v for i, v in old.items() if i in files}
     gone = [v for i, v in old.items() if i not in files]
     todo = sorted((f for i, f in files.items() if (old.get(i) or {}).get("key") != file_key(f)),
@@ -316,14 +345,28 @@ def cmd_notify(out: Path, dry: bool) -> int:
     return 0
 
 
+def cmd_put(p: Path) -> int:
+    """로컬 파일(예: 제안서공통자료.md)을 드라이브 회사자료 폴더에 올린다."""
+    drive, why = drive_client()
+    if not drive:
+        log(f"건너뜀: {why}")
+        return 1
+    mime = "text/markdown" if p.suffix.lower() == ".md" else "application/octet-stream"
+    r = drive.call(action="company_put", name=p.name, b64=base64.b64encode(p.read_bytes()).decode(), mime=mime)
+    log(f"올림: {p.name} → 회사자료 폴더 ({'링크 있음' if r.get('url') else r})")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["scan", "commit", "notify"])
+    ap.add_argument("cmd", choices=["scan", "commit", "notify", "put"])
     ap.add_argument("--out", default="out/company")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--file", help="put: 회사자료 폴더 맨 위에 올릴 파일 (같은 이름은 교체)")
     a = ap.parse_args()
     out = Path(a.out)
-    return {"scan": lambda: cmd_scan(out), "commit": lambda: cmd_commit(out), "notify": lambda: cmd_notify(out, a.dry_run)}[a.cmd]()
+    return {"scan": lambda: cmd_scan(out), "commit": lambda: cmd_commit(out), "notify": lambda: cmd_notify(out, a.dry_run),
+            "put": lambda: cmd_put(Path(a.file))}[a.cmd]()
 
 
 if __name__ == "__main__":

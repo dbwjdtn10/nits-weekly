@@ -4,3 +4,4 @@ out_test/
 __pycache__/
 .env
 *.env
+자료/

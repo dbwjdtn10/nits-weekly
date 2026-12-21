@@ -6,7 +6,9 @@ Claude가 쓴 제안서초안.md를 Word(docx)로 바꾼다 (ROUTINE_PROMPT.md 2
   python proposal_build.py --md 초안.md --docx 초안.docx   # 파일 하나만 (테스트)
 
 - 지원하는 markdown: # ~ #### 제목, 문단, - / * 글머리표(들여쓰기 2칸마다 한 단계), 1. 번호, | 표 |, > 인용, **굵게**
-- [담당자 기재 …] / [확인 필요 …] 자리는 노란 형광으로 칠해 빈칸이 눈에 띄게 한다
+- 개조식 기호 체계(PROPOSAL_GUIDE.md 2절): 줄 머리 □ / ○ / ☐ / - / ※ 는 Word 글머리표 대신 기호를 그대로 둔 들여쓰기 문단으로 (□ 굵게).
+  초안에 줄 머리 □·○가 하나라도 있으면 이 방식으로 읽는다 — 그때 "- "는 맨 아래 단계 설명. 없으면 예전처럼 - / * 를 글머리표로
+- [담당자 기재·확인·작성·판단 …] / [확인 필요 …] 자리는 노란 형광으로 칠해 빈칸이 눈에 띄게 한다
 - 결과: <공고 폴더>/제안서초안_<사업명 앞부분>.docx — discord_post.py가 카드에, sheet_export.py가 드라이브 공고 폴더에 붙인다
 """
 from __future__ import annotations
@@ -23,8 +25,10 @@ from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
 FONT = "Malgun Gothic"
-INLINE = re.compile(r"(\*\*[^*]+\*\*|\[(?:담당자 기재|확인 필요)[^\]]*\])")
-PLACEHOLDER = re.compile(r"\[(?:담당자 기재|확인 필요)[^\]]*\]")
+INLINE = re.compile(r"(\*\*[^*]+\*\*|\[(?:담당자 (?:기재|확인|작성|판단|작업)|확인 필요)[^\]]*\])")
+PLACEHOLDER = re.compile(r"\[(?:담당자 (?:기재|확인|작성|판단|작업)|확인 필요)[^\]]*\]")
+SYM = re.compile(r"(\s*)([□○☐※]|-(?=\s))\s+(.*)")   # 개조식 기호 줄
+SYM_INDENT = {"□": 0, "○": 10, "☐": 10, "-": 22, "※": 22}   # 왼쪽 들여쓰기(pt), 둘째 줄부터는 기호 뒤에 맞춤
 
 
 def set_font(style_or_run, size: float | None = None) -> None:
@@ -101,6 +105,7 @@ def build(md: str, dest: Path) -> dict:
         run.font.color.rgb = RGBColor(0x80, 0x80, 0x80)
 
     lines = md.replace("\r\n", "\n").split("\n")
+    sym_mode = any(re.match(r"\s*[□○]\s", ln) for ln in lines)
     i = 0
     while i < len(lines):
         ln = lines[i]
@@ -125,6 +130,18 @@ def build(md: str, dest: Path) -> dict:
             add_runs(p, m.group(2).strip())
             i += 1
             continue
+        m = SYM.match(ln) if sym_mode else None
+        if m:
+            sym = m.group(2)
+            p = doc.add_paragraph()
+            pf = p.paragraph_format
+            pf.left_indent = Pt(SYM_INDENT[sym] + 11)
+            pf.first_line_indent = Pt(-11)
+            pf.space_before = Pt(6 if sym == "□" else 1)
+            pf.space_after = Pt(1)
+            add_runs(p, f"{sym} {m.group(3)}", bold=(sym == "□"))
+            i += 1
+            continue
         m = re.match(r"(\s*)([-*•]|\d+[.)])\s+(.*)", ln)
         if m:
             depth = len(m.group(1).replace("\t", "  ")) // 2
@@ -145,7 +162,8 @@ def build(md: str, dest: Path) -> dict:
             continue
         para = [s]   # 이어지는 줄은 한 문단으로
         i += 1
-        while i < len(lines) and lines[i].strip() and not re.match(r"\s*(#{1,4}\s|[-*•]\s|\d+[.)]\s|\||>)", lines[i]):
+        while i < len(lines) and lines[i].strip() and not re.match(r"\s*(#{1,4}\s|[-*•]\s|\d+[.)]\s|\||>)", lines[i]) \
+                and not (sym_mode and SYM.match(lines[i])):
             para.append(lines[i].strip())
             i += 1
         add_runs(doc.add_paragraph(), " ".join(para))
