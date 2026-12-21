@@ -14,13 +14,13 @@
            "action": "다음 액션 제안(선택)",
            "card": {"make": "만들 것"},   # 적합만 — 제목·마감·예산·기관 줄 아래 표시
            "changes": "재공고에서 바뀐 점(선택)",
-           "partner": {...}}   # 협력형만 (조건부) — 아래 참고
+           "partner": {...}}   # 컨소만 (조건부) — 아래 참고
         ]
       }
   announcements.json 항목에 repost_of(이미 판정한 같은 공고)가 있고 이전·이번 모두 적합이면
   카드 대신 "다시 올라온 공고" 한 줄로 보낸다.
-  협력형 공고(공장·다른 업체가 신청 주체이고 X2R은 SW 공급사·외주로 들어가는 공고, company_profile.md 6-6)는
-  판정이 조건부여도 partner 필드가 있으면 적합과 나눠 "<제목> 협력형" 메시지로 따로 보낸다 (사전규격이 따로 나가듯) — 함께 갈 업체 요건과 함께:
+  컨소 공고(공장·다른 업체가 신청 주체이고 X2R은 SW 공급사·외주로 들어가는 공고, company_profile.md 6-6)는
+  판정이 조건부여도 partner 필드가 있으면 적합과 나눠 "<제목> 컨소" 메시지로 따로 보낸다 (사전규격이 따로 나가듯) — 함께 갈 업체 요건과 함께:
       "partner": {"role": "X2R 역할", "factory": ["공장(도입기업) 요건", ...], "others": ["협력업체(로봇 SI 등) 요건", ...]}
 환경변수:
   DISCORD_WEBHOOK_URL   (필수)
@@ -114,7 +114,7 @@ def end_date(s: str) -> dt.date | None:
 # 검토 카드 항목 (results.json의 card 필드) — 마감·예산·기관 줄과 '만들 것'만 보면 자세히 볼지 정할 수 있어
 # 나머지 항목(비슷한 실적·평가·확인할 점·판정 근거)은 읽는 데 방해만 된다는 피드백으로 뺐다
 CARD_FIELDS = [("make", "📦 만들 것")]
-# 협력형 카드 (results.json의 partner 필드) — 받는 사람이 같이 갈 공장·업체를 바로 떠올릴 수 있게 요건만
+# 컨소 카드 (results.json의 partner 필드) — 받는 사람이 같이 갈 공장·업체를 바로 떠올릴 수 있게 요건만
 PARTNER_FIELDS = [("role", "🧩 X2R 역할"), ("factory", "🏭 공장(도입기업) 요건"), ("others", "🤝 협력업체 요건")]
 
 
@@ -217,7 +217,7 @@ def card_text(it: dict, r: dict, meta: str) -> str:
 
 
 def partner_text(it: dict, r: dict, meta: str) -> str:
-    """협력형 공고 한 건: 제목 링크, 마감·금액·기관, X2R 역할과 함께 갈 업체 요건."""
+    """컨소 공고 한 건: 제목 링크, 마감·금액·기관, X2R 역할과 함께 갈 업체 요건."""
     out = [f"🤝 **[{trunc(it.get('title', '?'), 90)}]({it['ntis_url']})**", meta]
     pt = r.get("partner") or {}
     for key, label in PARTNER_FIELDS:
@@ -324,7 +324,7 @@ def main() -> int:
     order = {"적합": 0, "조건부": 1, "부적합": 2}
     judged = sorted(results.values(), key=lambda r: (order.get(r.get("verdict"), 9), -float(r.get("score", 0) or 0)))
     send_set = {v.strip() for v in a.send.split(",") if v.strip()}
-    partners = [r for r in judged if is_partner(r) and str(r["uid"]) in items]   # 협력형은 판정과 관계없이 따로 보낸다
+    partners = [r for r in judged if is_partner(r) and str(r["uid"]) in items]   # 컨소는 판정과 관계없이 따로 보낸다
     picked = [r for r in judged if r.get("verdict") in send_set and r not in partners]
     reposts = [r for r in picked if is_repost(items.get(str(r["uid"]), {}), r)]
     picked = [r for r in picked if r not in reposts]
@@ -396,7 +396,7 @@ def main() -> int:
                 changes = r.get("changes") or ""
                 lines.append(f"• [{trunc(it.get('title','?'), 80)}]({it['ntis_url']}) — {short_date(it['repost_of'].get('judged_at', ''))} 발송분\n"
                              f"　{meta_line(it, r)}" + (f"\n　변경: {trunc(changes, 160)}" if changes else ""))
-        # 협력형: 공장·다른 업체가 신청하고 X2R은 SW 공급사·외주로 들어가는 공고 — 적합과 나눠 별도 메시지로 (사전규격처럼)
+        # 컨소: 공장·다른 업체가 신청하고 X2R은 SW 공급사·외주로 들어가는 공고 — 적합과 나눠 별도 메시지로 (사전규격처럼)
         plines: list[str | tuple[str, list[Path]]] = []
         if partners:
             partners.sort(key=days_left, reverse=True)
@@ -436,17 +436,17 @@ def main() -> int:
                 out_.append((buf, []))
             return out_
 
-        # 적합(재공고 포함) 묶음 → 협력형 묶음 순서. 적합이 없고 협력형만 있으면 적합 제목 줄은 보내지 않는다
+        # 적합(재공고 포함) 묶음 → 컨소 묶음 순서. 적합이 없고 컨소만 있으면 적합 제목 줄은 보내지 않는다
         chunks = split(head, lines) if (lines or files or not plines) else []
         if files:   # 목록 txt는 적합 묶음 마지막 메시지에
             c, docs = chunks[-1]
             chunks[-1] = (c, docs + files)
         if plines:
-            chunks += split(f"**{a.title} 협력형** — {len(partners)}건", plines)
+            chunks += split(f"**{a.title} 컨소** — {len(partners)}건", plines)
         for c, fs in chunks:
             send(a.webhook, {"content": c, "allowed_mentions": {"parse": []}}, fs or None, dry=a.dry_run)
         sent = {"조건부": n_cond - sum(1 for r in partners if r.get("verdict") == "조건부"), "부적합": len(rejected)}
-        log(f"완료: 적합 {len(picked)}건 + 재공고 {len(reposts)}건 + 협력형 {len(partners)}건 발송"
+        log(f"완료: 적합 {len(picked)}건 + 재공고 {len(reposts)}건 + 컨소 {len(partners)}건 발송"
             + "".join(f" / {v} {n}건 " + ("txt 첨부" if v in attach_set else "보내지 않음") for v, n in sent.items()))
         return 0
 

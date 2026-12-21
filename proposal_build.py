@@ -6,6 +6,7 @@ Claude가 쓴 제안서초안.md를 Word(docx)로 바꾼다 (ROUTINE_PROMPT.md 2
   python proposal_build.py --md 초안.md --docx 초안.docx   # 파일 하나만 (테스트)
 
 - 지원하는 markdown: # ~ #### 제목, 문단, - / * 글머리표(들여쓰기 2칸마다 한 단계), 1. 번호, | 표 |, > 인용, **굵게**
+- 서식: 맑은 고딕, 본문 10.5pt·표 10pt, 줄 간격 1.3, 표 칸 너비는 글자 양에 비례, 인용(>)은 회색 바른 글씨(기울임 없음)
 - 개조식 기호 체계(PROPOSAL_GUIDE.md 2절): 줄 머리 □ / ○ / ☐ / - / ※ 는 Word 글머리표 대신 기호를 그대로 둔 들여쓰기 문단으로 (□ 굵게).
   초안에 줄 머리 □·○가 하나라도 있으면 이 방식으로 읽는다 — 그때 "- "는 맨 아래 단계 설명. 없으면 예전처럼 - / * 를 글머리표로
 - [담당자 기재·확인·작성·판단 …] / [확인 필요 …] 자리는 노란 형광으로 칠해 빈칸이 눈에 띄게 한다
@@ -22,9 +23,11 @@ from pathlib import Path
 from docx import Document
 from docx.enum.text import WD_COLOR_INDEX
 from docx.oxml.ns import qn
-from docx.shared import Pt, RGBColor
+from docx.shared import Mm, Pt, RGBColor
 
 FONT = "Malgun Gothic"
+BODY_PT, TABLE_PT, LINE = 10.5, 10, 1.3   # 본문·표 글자 크기와 줄 간격(배수) — 쪽마다 밀도가 달라 보이지 않게 거의 같게
+TEXT_W = Mm(170)                         # A4 좌우 여백 20mm 뺀 본문 폭 — 표 칸 너비를 글자 양에 맞춰 나눈다
 INLINE = re.compile(r"(\*\*[^*]+\*\*|\[(?:담당자 (?:기재|확인|작성|판단|작업)|확인 필요)[^\]]*\])")
 PLACEHOLDER = re.compile(r"\[(?:담당자 (?:기재|확인|작성|판단|작업)|확인 필요)[^\]]*\]")
 SYM = re.compile(r"(\s*)([□○☐※]|-(?=\s))\s+(.*)")   # 개조식 기호 줄
@@ -65,6 +68,31 @@ def cells(line: str) -> list[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
+def disp_len(s: str) -> float:
+    """화면 폭 어림: 한글·전각 1, 영문·숫자 0.55."""
+    s = s.replace("**", "")
+    return sum(1 if ord(ch) > 0x2E80 else 0.55 for ch in s)
+
+
+def col_widths(data: list[list[str]], ncol: int) -> list[int]:
+    """칸마다 가장 긴 글과 평균 글 길이로 비율을 정한다 — 같은 너비로 나누면 짧은 칸은 비고 긴 칸은 여러 줄로 접힌다."""
+    w = []
+    for j in range(ncol):
+        lens = [disp_len(r[j]) for r in data if j < len(r)] or [1]
+        w.append(max(4, min(max(lens), 28)) * 0.5 + max(4, min(sum(lens) / len(lens), 40)) * 0.5 + 1.5)   # +1.5: 칸 안 여백
+    # 칸이 가장 긴 낱말(띄어쓰기 단위)보다 좁으면 "태블/릿"처럼 낱말이 끊긴다 — 그만큼은 보장하고 나머지 칸에서 덜어낸다
+    need = [max((disp_len(word) for r in data if j < len(r) for word in r[j].split()), default=1) * Pt(TABLE_PT + 0.5) + Mm(4)
+            for j in range(ncol)]
+    width = [TEXT_W * x / sum(w) for x in w]
+    for _ in range(3):
+        short = sum(max(0, need[j] - width[j]) for j in range(ncol))
+        spare = sum(max(0, width[j] - need[j]) for j in range(ncol))
+        if not short or spare <= short:
+            break
+        width = [need[j] if width[j] < need[j] else width[j] - (width[j] - need[j]) * short / spare for j in range(ncol)]
+    return [int(x) for x in width]
+
+
 def add_table(doc, rows: list[str]) -> None:
     data = [cells(r) for r in rows if not re.fullmatch(r"\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?", r.strip())]
     if not data:
@@ -72,15 +100,21 @@ def add_table(doc, rows: list[str]) -> None:
     ncol = max(len(r) for r in data)
     t = doc.add_table(rows=len(data), cols=ncol)
     t.style = "Table Grid"
+    t.autofit = False
+    widths = col_widths(data, ncol)
+    for j, wd in enumerate(widths):
+        t.columns[j].width = wd
     for i, row in enumerate(data):
         for j in range(ncol):
             c = t.cell(i, j)
             c.text = ""
+            c.width = widths[j]
             add_runs(c.paragraphs[0], row[j] if j < len(row) else "", bold=(i == 0))
             for p in c.paragraphs:
                 p.paragraph_format.space_after = Pt(0)
+                p.paragraph_format.line_spacing = 1.1
                 for run in p.runs:
-                    run.font.size = Pt(9)
+                    run.font.size = Pt(TABLE_PT)
             if i == 0:
                 shd = c._tc.get_or_add_tcPr().makeelement(qn("w:shd"), {qn("w:val"): "clear", qn("w:color"): "auto", qn("w:fill"): "D9E1F2"})
                 c._tc.get_or_add_tcPr().append(shd)
@@ -90,11 +124,12 @@ def add_table(doc, rows: list[str]) -> None:
 def build(md: str, dest: Path) -> dict:
     doc = Document()
     sec = doc.sections[0]
-    from docx.shared import Mm
     sec.page_width, sec.page_height = Mm(210), Mm(297)
     sec.left_margin = sec.right_margin = Mm(20)
     sec.top_margin = sec.bottom_margin = Mm(20)
-    set_font(doc.styles["Normal"], 10.5)
+    set_font(doc.styles["Normal"], BODY_PT)
+    npf = doc.styles["Normal"].paragraph_format
+    npf.line_spacing, npf.space_after = LINE, Pt(2)
     for name, size in (("Title", 20), ("Heading 1", 15), ("Heading 2", 13), ("Heading 3", 11.5), ("Heading 4", 10.5)):
         set_font(doc.styles[name], size)
         doc.styles[name].font.color.rgb = RGBColor(0x1F, 0x2A, 0x44)
@@ -153,11 +188,10 @@ def build(md: str, dest: Path) -> dict:
             continue
         if s.startswith(">"):
             p = doc.add_paragraph()
-            p.paragraph_format.left_indent = Pt(12)
             add_runs(p, s.lstrip("> ").strip())
-            for run in p.runs:
-                run.italic = True
-                run.font.color.rgb = RGBColor(0x55, 0x55, 0x55)
+            for run in p.runs:   # 안내문: 회색 바른 글씨 (한글 기울임은 억지로 기울여 다른 글꼴처럼 보인다)
+                run.font.size = Pt(BODY_PT - 1)
+                run.font.color.rgb = RGBColor(0x66, 0x66, 0x66)
             i += 1
             continue
         para = [s]   # 이어지는 줄은 한 문단으로

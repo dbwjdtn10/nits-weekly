@@ -82,7 +82,7 @@ def collect(specs: list[str], verdict: str) -> dict[str, list[dict]]:
             if verdict == "조건부":
                 e.update(conditions=r.get("conditions") or [], action=r.get("action", ""),
                          budget=r.get("budget") or it.get("budget") or "")
-                if r.get("partner"):   # 협력형 — 함께 갈 업체 요건 (discord_post.py가 Discord에도 따로 보냄)
+                if r.get("partner"):   # 컨소 — 함께 갈 업체 요건 (discord_post.py가 Discord에도 따로 보냄)
                     e["partner"] = r["partner"]
             found.setdefault(label, []).append(e)
     return found
@@ -132,7 +132,7 @@ def render(store: dict, mon: dt.date, verdict: str) -> tuple[str, int]:
                 if e.get("budget"):
                     out.append(f"   금액: {e['budget']}")
                 pt = e.get("partner") or {}
-                for key, label in (("role", "🤝 협력형 — X2R 역할"), ("factory", "공장(도입기업) 요건"),
+                for key, label in (("role", "🤝 컨소 — X2R 역할"), ("factory", "공장(도입기업) 요건"),
                                    ("others", "협력업체 요건")):
                     v = pt.get(key)
                     if v:
