@@ -105,6 +105,42 @@ def match_keywords(text: str, kw: dict[str, list[str]], classes: tuple[str, ...]
     return cls_ok + strong + inc + weak, bad, ok and not bad
 
 
+# 충북·충남 공고와 지역 사업은 후하게 (2026-12-22 사용자 요청 — 본사 청주라 그 지역 공고·지역제한 입찰, 지역주도·지역선도처럼
+# 그 지역에 있으면 유리한 사업은 1차 필터에서 놓치지 않는다. 판정은 Claude가 하고, 애매한 것은 regional_review.py가 테스트 웹훅으로 보낸다)
+CHUNGNAM = r"충남|충청남도|천안|아산|서산|당진|보령|논산|계룡|홍성|태안|서천|청양"
+REGION_RX = re.compile(r"충북|충청북도|청주|충주|제천|진천|증평|괴산|옥천|단양|오송|오창|" + CHUNGNAM)   # 음성·보은·영동·예산·부여·공주·금산은 일반어와 겹쳐 뺐다
+REGION_BIZ_RX = re.compile(r"지역\s*(?:주도|선도|특화|혁신|균형|주력|거점|성장|연계|활성화|디지털|SW|소프트웨어|콘텐츠|맞춤|산업\s*(?:육성|진흥|기반|고도화))"
+                           r"|(?<![A-Za-z])RISE(?![A-Za-z])|라이즈|초광역|규제자유특구|혁신클러스터|강소\s*특구|지방시대")
+
+
+OTHER_REGION_TAG = re.compile(r"\[(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|전북|전남|경북|경남|제주)[^\]]{0,6}\]")
+
+
+def regional_tag(*texts: str) -> str:
+    """'충북'·'충남'(그 지역 기관 공고·지역 이름·지역제한) / '지역사업'(지역주도·지역선도 등) / ''."""
+    t = " ".join(x for x in texts if x)
+    m = REGION_RX.search(t)
+    if m:
+        return "충남" if re.fullmatch(CHUNGNAM, m.group()) else "충북"
+    if OTHER_REGION_TAG.search(t):   # [경북] 지역디지털… 처럼 다른 시·도 말머리가 붙은 지역 사업은 X2R에 유리하지 않다
+        return ""
+    return "지역사업" if REGION_BIZ_RX.search(t) else ""
+
+
+def match_regional(text: str, kw: dict[str, list[str]], classes: tuple[str, ...] = ()) -> tuple[list[str], list[str], bool]:
+    """충북·충남·지역사업 공고용 후한 1차 필터. 공공조달분류 제외([class_exclude])는 그대로 지키되,
+    제목에 지역 사업 이름(REGION_BIZ_RX)이 있거나 키워드가 하나라도 있으면([weak] 하나만이어도, 제외어가 함께 있어도) 통과."""
+    hit, bad, ok = match_keywords(text, kw, classes)
+    if ok:
+        return hit, bad, ok
+    if any(b.startswith("분류:") for b in bad):
+        return hit, bad, False
+    if REGION_BIZ_RX.search(text):
+        return hit + ["지역사업"], [], True
+    kws = [h for h in hit if not h.startswith("분류:")]
+    return (kws, [], True) if kws else (hit, bad, False)
+
+
 # --------------------------------------------------------------------------- api
 def fetch_type(key: str, typ: str, date_from: str, date_to: str) -> list[dict]:
     """게시일시 기준(inqryDiv=1) 기간 내 공고 전체 페이지 수집."""
@@ -508,7 +544,7 @@ def main() -> int:
         if no not in by_no or d["uid"] > by_no[no]["uid"]:
             by_no[no] = d
     seen = set() if a.no_seen else seen_uids("g2b")
-    items, n_seen, n_closed, n_private = [], 0, 0, 0
+    items, n_seen, n_closed, n_private, n_regional = [], 0, 0, 0, 0
     for d in by_no.values():
         if "취소" in d["form"]:   # 취소공고 제외
             continue
@@ -524,9 +560,17 @@ def main() -> int:
                 n_closed += 1
                 continue
         raw = d["raw"]
-        hit, bad, ok = match_keywords(d["title"], kw, (raw.get("pubPrcrmntMidClsfcNm") or "", raw.get("pubPrcrmntClsfcNm") or ""))
+        classes = (raw.get("pubPrcrmntMidClsfcNm") or "", raw.get("pubPrcrmntClsfcNm") or "")
+        tag = regional_tag(d["agency"], d["dept"], d["region_limit"], d["title"])   # 충북·충남 기관·지역제한
+        if tag == "지역사업":   # 입찰 제목의 지역 사업 이름(대전 지역성장·초광역 등)은 그 지역 사업의 일부일 뿐 X2R에 유리하지 않다
+            tag = ""
+        hit, bad, ok = (match_regional if tag else match_keywords)(d["title"], kw, classes)
         if not a.no_filter and not ok:
             continue
+        if tag:
+            d["regional"] = tag
+            if not match_keywords(d["title"], kw, classes)[2]:
+                n_regional += 1
         try:
             if a.max_price and float(d["presmpt_price"] or 0) > a.max_price:
                 continue
@@ -544,7 +588,8 @@ def main() -> int:
         d["dday"] = dday(d["end"])
         items.append(d)
     items.sort(key=lambda x: x["end"])
-    log(f"수의계약 제외 {n_private}건, 이미 판정한 공고 제외 {n_seen}건, 마감 지난 공고 제외 {n_closed}건")
+    log(f"수의계약 제외 {n_private}건, 이미 판정한 공고 제외 {n_seen}건, 마감 지난 공고 제외 {n_closed}건"
+        + (f", 충북·충남·지역사업이라 후하게 통과 {n_regional}건" if n_regional else ""))
     if not a.no_attach:
         for i, d in enumerate(items, 1):
             log(f"[{i}/{len(items)}] 공고서 수집 {d['uid']} {d['title'][:40]}")

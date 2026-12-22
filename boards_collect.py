@@ -57,7 +57,7 @@ from pathlib import Path
 
 import cbist_collect
 from cbist_collect import download_attachment
-from g2b_collect import load_keywords, match_keywords
+from g2b_collect import load_keywords, match_keywords, match_regional, regional_tag
 from ntis_collect import (
     attachment_log, attachment_sections, clean_ws, dday, default_range, extract_attachment, get, is_form_attachment, log,
     make_brief, now_kst, post, session, strip_tags,
@@ -1180,9 +1180,18 @@ def collect(site, a, out: Path, date_from: str, date_to: str, known: list) -> li
         kept = []
         for r in rows:
             f = r.get("kwfile", site.KEYWORDS)
-            hit, bad, ok = match_keywords(r["title"], kws[f]) if f else ([], [], True)
+            # 충북·충남 공고(제목·소관에 지역 이름 — 기업마당 중앙부처의 [충북] 말머리 등)와 지역주도·지역선도 같은 지역 사업은 후하게.
+            # 다른 시·도의 지역 사업(bizinfo_other)은 X2R에 유리하지 않으므로 지역 이름이 있을 때만
+            tag = regional_tag(r["title"], r.get("dept", ""))
+            if tag == "지역사업" and site.key == "bizinfo_other":
+                tag = ""
+            hit, bad, ok = (match_regional if tag else match_keywords)(r["title"], kws[f]) if f else ([], [], True)
             if ok or r.get("keep"):   # keep: 사이트가 키워드와 상관없이 넘기라고 표시한 공고 (K-Startup의 충북·충남)
                 r["keywords"] = hit
+                if tag:
+                    r["regional"] = tag
+                    if f and not match_keywords(r["title"], kws[f])[2] and not r.get("keep"):
+                        log(f"  충북·충남·지역사업이라 후하게 통과: {r['title'][:50]}")
                 kept.append(r)
             else:
                 log(f"  키워드 제외: {r['title'][:50]}" + (f" (제외어 {', '.join(bad)})" if bad else ""))

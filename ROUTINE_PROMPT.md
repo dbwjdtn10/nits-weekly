@@ -67,9 +67,10 @@ python g2b_prespec_collect.py --days 4 --out out/g2b_pre
 
 ## 1-c. 충북·충남 지역 기관 게시판 수집 (지역 묶음)
 ```
-python boards_collect.py --group chungbuk --days 4 --out out/chungbuk --dedupe out out/g2b
-python boards_collect.py --group chungnam --days 4 --out out/chungnam --dedupe out out/g2b out/chungbuk
+python boards_collect.py --group chungbuk --days 14 --out out/chungbuk --dedupe out out/g2b
+python boards_collect.py --group chungnam --days 14 --out out/chungnam --dedupe out out/g2b out/chungbuk
 ```
+- **충북·충남은 놓치지 않는 것이 우선입니다**(2026-12-22 사용자 요청): 키워드 필터 없이 다 받고, 지난 14일 게시분까지 봅니다(이미 판정한 공고는 `state/seen.json`으로 빠지므로, 수집이 실패했던 날의 글을 다음 날 다시 줍는 효과). 나라장터·기업마당 중앙부처·부처·기관 소스도 충북·충남 기관 공고·지역제한 입찰, `[충북]` 말머리, 지역주도·지역선도 같은 지역 사업은 키워드를 후하게 통과시킵니다(수집 로그의 "충북·충남·지역사업이라 후하게 통과 N건").
 - 지역별로 여러 기관 게시판을 **한 폴더에 모읍니다** — Discord에도 `충북`, `충남` 한 덩어리로 나갑니다. 충북 소재 기업 대상 지역 사업이 많아 X2R(본사 청주)에 유리한 소스입니다.
   - **충북**(`out/chungbuk`): 충북과학기술혁신원 사업공고(www.cbist.or.kr mncd=1131) · 충북 지역혁신클러스터 사업공고(cb.riia.or.kr) · 충북테크노파크 사업공고(www.cbtp.or.kr)
   - **충남**(`out/chungnam`): 충남테크노파크 사업공고·입찰공고(www.ctp.or.kr) · 천안과학산업진흥원 공지사항·입찰공고(www.cistep.re.kr) · 천안문화재단 모집공고·입찰공고(www.cfac.or.kr) · 충남콘텐츠진흥원 사업공고·입찰공고(ccon.kr)
@@ -81,7 +82,7 @@ python boards_collect.py --group chungnam --days 4 --out out/chungnam --dedupe o
 ## 1-d. 중소벤처기업부 / 기업마당 / NIPA / 과학기술정보통신부 / K-Startup 수집
 ```
 python boards_collect.py --site mss --days 4 --out out/mss --dedupe out out/chungbuk out/chungnam
-python boards_collect.py --site bizinfo --days 4 --out out/bizinfo --dedupe out out/chungbuk out/chungnam out/mss
+python boards_collect.py --site bizinfo --days 14 --out out/bizinfo --dedupe out out/chungbuk out/chungnam out/mss
 python boards_collect.py --site bizinfo_other --days 4 --out out/bizinfo_other --dedupe out out/chungbuk out/chungnam out/mss out/bizinfo
 python boards_collect.py --site nipa --days 4 --out out/nipa --dedupe out out/chungbuk out/chungnam out/mss
 python boards_collect.py --site msit --days 4 --out out/msit --dedupe out out/chungbuk out/chungnam out/mss out/nipa
@@ -94,7 +95,7 @@ python boards_collect.py --site kstartup --days 4 --out out/kstartup --dedupe ou
 - bizinfo_other: 기업마당 지원사업 중 **그 외 14개 시·도**, 접수중. 대부분 해당 지역 소상공인 전용이라 `bizinfo_keywords.txt`로 공고명 1차 필터를 거친 것만 남습니다.
 - nipa: https://www.nipa.kr/home/2-2 (정보통신산업진흥원 사업공고 — XR 센터 입주·쇼룸처럼 기업마당에 없는 공고가 있음)
 - msit: https://www.msit.go.kr/bbs/list.do?sCode=user&mPid=121&mId=311 (과학기술정보통신부 사업공고). R&D 신규과제 공모는 NTIS에도 올라오므로 `--dedupe out`으로 겹치는 공고가 빠지고(반대로 과기부에서 먼저 판정한 공고가 나중에 NTIS에 올라오면 NTIS 수집기가 제목으로 걸러냄), 선정결과 공고는 자동 제외됩니다. 실패하면 한 번 재시도 후 건너뛰세요.
-- bizinfo_central: 기업마당 지원사업 중 **소관이 중앙부처**인 공고(KOCCA·NIPA·산업부 등 국비 사업, `[충북]` 말머리가 붙은 국비 공고 포함, 중기부 소관은 mss로), 접수중. `bizinfo_keywords.txt`로 1차 필터.
+- bizinfo_central: 기업마당 지원사업 중 **소관이 중앙부처**인 공고(KOCCA·NIPA·산업부 등 국비 사업, `[충북]` 말머리가 붙은 국비 공고 포함, 중기부 소관은 mss로), 접수중. `bizinfo_keywords.txt`로 1차 필터 — 단 `[충북]`·`[충남]` 말머리와 지역주도·지역선도·지역혁신 같은 지역 사업은 후하게 통과.
 - kstartup: https://www.k-startup.go.kr/web/contents/bizpbanc-ongoing.do (K-Startup 사업공고 모집중 — 기업마당에 거의 올라오지 않는 창업기업 대상 공고). 하루 5~6건 중 지원분야가 행사·창업교육·멘토링/컨설팅/교육인 글은 자동으로 빠지고, 나머지는 `bizinfo_keywords.txt`로 공고명 1차 필터를 거칩니다(지역이 충북·충남인 공고는 키워드와 상관없이 들어옴). 남는 것은 하루 0~1건입니다. brief 본문 첫 줄에 `지역`·`대상`·`창업업력`이 있으니 2단계 자격 판정에 쓰세요 — 지역이 충북·전국이 아니고 신청대상이 그 지역 소재 기업으로 한정돼 있으면 부적합입니다(company_profile.md 6-4). 실패하면 한 번 재시도 후 건너뛰세요.
 - 기업마당은 충북·충남 기관(충북과기혁신원·테크노파크 등)과 중기부 공고를 재게시하므로 **1-c부터 이 순서대로** 실행해야 `--dedupe`가 앞 소스와 `state/seen.json`의 같은 공고를 걸러냅니다. 한 사이트가 실패해도 나머지는 진행하고 최종 응답에 적으세요.
 
@@ -122,7 +123,10 @@ python boards_collect.py --group agency --days 4 --out out/agency --dedupe out o
 4. 나라장터 공고(`out/g2b/`)는 용역 입찰이므로 2단계에서 **"입찰공고서 참가자격 발췌"의 입찰참가자격(업종 등록·직접생산확인증명·면허·공장등록·지역)과 헤더의 `구매대상물품` 세부품명번호를 company_profile.md 5절과 하나씩 대조**합니다. "다음 자격을 모두 갖춘 자"처럼 AND로 요구하는 자격 중 하나라도 ❌ 미보유이면 부적합, `[담당자 기재]`로 미확인이면 조건부입니다. 기초금액·마감일은 정보로만 전달하고 판정 사유로 쓰지 않습니다.
 5. **사전규격**(`out/g2b_pre/`)도 나라장터와 같은 2단계로 판정합니다. 차이점: 입찰 마감·평가방식이 아직 없고, 참가자격이 규격서(제안요청서)에 있으면 company_profile.md 5절과 대조하지만 **규격서에 참가자격이 없으면 그 이유만으로 조건부로 내리지 마세요** — 방향·명확성이 확실하면 적합으로 둡니다 (본공고가 올라오면 수집기가 연결해 참가자격까지 다시 판정하므로). 규격서에 있는 AND 자격 중 ❌ 미보유가 있으면 부적합입니다.
 6. **충북·충남 묶음의 `분야`가 입찰공고인 공고**(충남테크노파크·천안과학산업진흥원·천안문화재단·충남콘텐츠진흥원 입찰 게시판)는 기관이 자체 게시한 용역·구매 입찰입니다. 나라장터 공고와 같은 방식(위 4번)으로 첨부 공고문·과업지시서의 참가자격을 company_profile.md 5절과 대조해 판정하세요. 같은 입찰이 나라장터에도 올라와 이미 판정했다면 수집 단계에서 제목 중복으로 빠집니다.
-7. 결과를 `out/results.json`(NTIS), `out/g2b/results.json`(나라장터), `out/g2b_pre/results.json`(나라장터 사전규격), `out/chungbuk/results.json`(충북), `out/chungnam/results.json`(충남), `out/mss/results.json`, `out/bizinfo/results.json`, `out/bizinfo_other/results.json`, `out/nipa/results.json`, `out/msit/results.json`(과기부), `out/bizinfo_central/results.json`, `out/kstartup/results.json`, `out/agency/results.json`(부처·기관)에 각각 다음 형식으로 저장하세요 (모든 uid 포함):
+7. **충북·충남·지역사업 공고는 놓치지 않습니다** (company_profile.md 6-7, 2026-12-22 사용자 요청). 충북·충남 묶음·기업마당(충북·충남) 공고, 나라장터 brief의 지역제한·수요기관이 충북·충남인 입찰, 제목·본문에 지역주도·지역선도·지역특화·지역혁신·RISE 같은 지역 사업이 있는 공고는:
+   - 방향이 일부라도 닿거나 자격(소재지·업력·매출·업종·인증·주관기관·컨소 요건)이 애매하면 부적합 대신 `조건부`. 부적합은 방향이 명백히 다르거나 자격 결격이 공고문에 분명할 때만. 충남 소재 전용은 조건부 + `conditions`에 "충남 소재 요건".
+   - results.json 항목에 `"regional": "충북"` / `"충남"` / `"지역사업"`을 적으세요(본문에서 지역 우대·가점·전용을 확인한 경우 특히). 이 공고들의 조건부·부적합은 3-d절에서 담당자 테스트 웹훅으로 나갑니다 — 부적합도 오판 확인용으로 사유가 그대로 보이니 근거 문구를 짧게 인용하세요.
+8. 결과를 `out/results.json`(NTIS), `out/g2b/results.json`(나라장터), `out/g2b_pre/results.json`(나라장터 사전규격), `out/chungbuk/results.json`(충북), `out/chungnam/results.json`(충남), `out/mss/results.json`, `out/bizinfo/results.json`, `out/bizinfo_other/results.json`, `out/nipa/results.json`, `out/msit/results.json`(과기부), `out/bizinfo_central/results.json`, `out/kstartup/results.json`, `out/agency/results.json`(부처·기관)에 각각 다음 형식으로 저장하세요 (모든 uid 포함):
 ```json
 {
   "summary": "이번 수집분 총평 1~2문장 (예: 수집 7건 중 SW/AI 기업이 신청 가능한 공고 1건, 나머지는 대학·수요조사 위주)",
@@ -201,7 +205,7 @@ python discord_post.py --out out/agency --title "부처·기관"
 ```
 - 수집 1건 이상인 소스는 모두 실행하세요 — 적합이 없는 소스는 `discord_post.py`가 알아서 아무것도 보내지 않습니다. 요약 줄 외에 따로 "0건" 알림을 보내지 마세요.
 - `DISCORD_WEBHOOK_URL` 환경변수를 사용합니다. **적합 공고만** `**나라장터** — 적합 N건` 한 줄 제목 아래 검토 카드(제목 링크 · 마감 · 예산 · 기관 + 2-a절 `card.make`)와 공고 첨부 전부를 묶은 zip, 2-c절의 제안서 초안 docx(있으면 자동으로 함께)로, 이미 보낸 공고의 재공고는 "다시 올라온 공고" 한 줄로 나갑니다.
-- **조건부·부적합은 Discord에 보내지 않습니다**(부적합 2026-11-18, 조건부 2026-11-20 사용자 요청). 단 `partner`가 있는 **컨소**(2-d절)는 조건부여도 `discord_post.py`가 적합과 나눠 "<소스> 컨소" 메시지로 따로 보냅니다(2026-12-18 사용자 요청). `--with-conditional`·`--with-rejected`를 붙이거나 목록을 따로 메시지로 보내지 마세요 — 3-c절의 주간 파일로만 모읍니다.
+- **조건부·부적합은 Discord에 보내지 않습니다**(부적합 2026-11-18, 조건부 2026-11-20 사용자 요청). 단 `partner`가 있는 **컨소**(2-d절)는 조건부여도 `discord_post.py`가 적합과 나눠 "<소스> 컨소" 메시지로 따로 보냅니다(2026-12-18 사용자 요청). `--with-conditional`·`--with-rejected`를 붙이거나 목록을 따로 메시지로 보내지 마세요 — 3-c절의 주간 파일로만 모읍니다(충북·충남·지역사업 공고만 3-d절에서 테스트 웹훅으로 따로).
 - 전송 로그에 오류가 있으면 `--no-files`로 한 번 더 시도하세요.
 
 ## 3-b. 적합 공고 엑셀 정리 (구글 드라이브)
@@ -215,6 +219,14 @@ python sheet_export.py out out/g2b out/chungbuk out/chungnam out/mss out/bizinfo
 - 공고 폴더마다 `공고내용.txt`(공고 기본 정보 + results.json의 `card.make`·`conditions` + 과업지시서·제안요청서·공고문 본문 전체)도 함께 올라갑니다 — 제안서 초안을 쓰는 다른 프로그램이 읽는 파일이므로, 적합 판정의 `conditions`는 공고문에 있는 사실만 정확히 적으세요. 사전규격을 거친 나라장터 본공고에 과업 문서가 없으면 사전규격의 규격서를 자동으로 받아 `(사전규격)` 표시를 붙여 넣습니다(`G2B_SERVICE_KEY` 사용).
 - 환경변수 `DRIVE_WEBAPP_URL`이 없으면 "건너뜀"만 출력하고 끝납니다 — 정상입니다. 이 주소는 비밀이므로 출력하거나 최종 응답에 적지 마세요.
 - 오류로 끝나면 한 번 더 실행하고(이미 올라간 줄·파일은 다시 올리지 않음), 그래도 실패하면 4절로 넘어가되 최종 응답에 "엑셀 정리 실패"와 오류 문구를 적으세요.
+
+## 3-d. 충북·충남·지역사업 검토 목록 (테스트 웹훅 — 2026-12-22 사용자 요청)
+메인 채널에 나가지 않는 **지역 공고의 조건부·부적합**을 담당자 테스트 웹훅(`DISCORD_TEST_WEBHOOK_URL`)으로 보냅니다. 조건부는 사유·확인할 것·제안 액션까지, 부적합은 오판 확인용으로 제목·사유 한 줄씩:
+```
+python regional_review.py NTIS=out 나라장터=out/g2b 나라장터사전규격=out/g2b_pre 충북=out/chungbuk 충남=out/chungnam 중기부=out/mss "기업마당(충북·충남)=out/bizinfo" "기업마당(타지역)=out/bizinfo_other" NIPA=out/nipa 과기부=out/msit "기업마당(중앙부처)=out/bizinfo_central" K-Startup=out/kstartup 부처·기관=out/agency
+```
+- 지역 공고는 스크립트가 고릅니다: 충북·충남 묶음 전부, 수집기가 표시한 `regional`, 2절 7번의 `regional`, 제목·기관·지역제한의 충북·충남 지역 이름·지역 사업 이름.
+- `DISCORD_TEST_WEBHOOK_URL`이 없으면 "건너뜀"으로 끝납니다(오류 아님). 보낼 것이 없으면 아무것도 보내지 않습니다. 실패하면 한 번 더 실행하고, 그래도 실패하면 최종 응답에 적고 넘어가세요.
 
 ## 3-c. 조건부·부적합 주간 파일 (Discord 대신 — 필수)
 조건부·부적합 공고는 Discord로 보내지 않고, 판정별로 그 주 월요일~금요일 파일 하나(`조건부/조건부_<월요일>~<금요일>.txt`, `부적합/부적합_<월요일>~<금요일>.txt`)에 날짜별로 모읍니다. 사용자는 원할 때 회사 PC에서 `git pull`로 이 파일을 받아 봅니다:

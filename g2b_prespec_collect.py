@@ -27,7 +27,7 @@ from pathlib import Path
 
 from g2b_collect import (
     attachment_docs, attachment_sections, default_range, extract_attachment, g, g2b_excerpt, load_keywords, log,
-    match_keywords, now_kst, session, task_overview, won, NUM_ROWS, TEXT_EXTS,
+    match_keywords, match_regional, now_kst, regional_tag, session, task_overview, won, NUM_ROWS, TEXT_EXTS,
 )
 from seen_state import seen_uids
 
@@ -201,10 +201,15 @@ def main() -> int:
             n_bid += 1
             continue
         d = normalize(p)
-        hit, bad, ok = match_keywords(d["title"], kw)
+        tag = regional_tag(d["agency"], d["dept"], d["title"])   # 충북·충남 기관은 후하게 (g2b_collect.py와 같이)
+        if tag == "지역사업":
+            tag = ""
+        hit, bad, ok = (match_regional if tag else match_keywords)(d["title"], kw)
         if not ok:
             continue
         d["keywords"] = hit
+        if tag:
+            d["regional"] = tag
         items.append(d)
     items.sort(key=lambda x: x["announce_date"])
     log(f"이미 판정 {n_seen}건, 본공고 이미 게시 {n_bid}건 제외 → 필터 통과 {len(items)}건")
