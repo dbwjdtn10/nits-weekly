@@ -97,8 +97,9 @@ def save_seen(data: dict, path: Path = DEFAULT_PATH) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True), "utf-8")
 
 
-def mark(out: Path, source: str | None, path: Path = DEFAULT_PATH) -> int:
-    """source를 주지 않으면 공고마다 수집기가 적어 둔 source(사이트)로 나눠 기록한다 — 지역 묶음(out/chungbuk 등)용."""
+def mark(out: Path, source: str | None, path: Path = DEFAULT_PATH, skip: frozenset[str] = frozenset()) -> int:
+    """source를 주지 않으면 공고마다 수집기가 적어 둔 source(사이트)로 나눠 기록한다 — 지역 묶음(out/chungbuk 등)용.
+    skip: 기록하지 않을 uid — 첨부를 받지 못해 다음 실행에서 다시 판정할 공고 (run_daily.py)."""
     ann = json.loads((out / "announcements.json").read_text("utf-8"))
     res_path = out / "results.json"
     results = json.loads(res_path.read_text("utf-8")).get("items", []) if res_path.exists() else []
@@ -109,7 +110,7 @@ def mark(out: Path, source: str | None, path: Path = DEFAULT_PATH) -> int:
     for it in ann["items"]:
         src = source or it["source"]
         bucket = data.setdefault(src, {})
-        if it["uid"] in bucket:
+        if it["uid"] in bucket or it["uid"] in skip:
             continue
         bucket[it["uid"]] = {"verdict": verdicts.get(it["uid"], "미판정"), "judged_at": today, "title": it.get("title", "")[:80]}
         added[src] = added.get(src, 0) + 1
@@ -139,6 +140,7 @@ def main() -> int:
     m.add_argument("--source", choices=["ntis", "g2b", "g2b_pre", "cbist", "riia", "mss", "bizinfo", "bizinfo_other", "bizinfo_central", "nipa", "msit", "kstartup"],
                    help="생략하면 공고별 source(사이트)로 나눠 기록 — 지역 묶음(out/chungbuk, out/chungnam)에 사용")
     m.add_argument("--state", default=str(DEFAULT_PATH))
+    m.add_argument("--skip", nargs="*", default=[], help="기록하지 않을 uid (다음 실행에서 다시 수집·판정)")
     p = sub.add_parser("prune")
     p.add_argument("--days", type=int, default=120)
     p.add_argument("--state", default=str(DEFAULT_PATH))
@@ -147,7 +149,7 @@ def main() -> int:
     if a.cmd == "today":
         print(today_kst().isoformat())
     elif a.cmd == "mark":
-        mark(Path(a.out), a.source, Path(a.state))
+        mark(Path(a.out), a.source, Path(a.state), frozenset(a.skip))
     else:
         prune(a.days, Path(a.state))
     return 0

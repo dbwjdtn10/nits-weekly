@@ -348,6 +348,9 @@ def source_line(run: Run, s: Src) -> tuple[str, int]:
         line += " (" + " · ".join(f"{k} {v}" for k, v in counts.items()) + ")"
     if ann.get("failed"):
         line += f" ⚠ 일부 기관 수집 실패: {', '.join(ann['failed'])}"
+    blind = sum(1 for it in ann.get("items", []) if no_docs(it))
+    if blind:
+        line += f" ⚠ 첨부를 하나도 못 받은 공고 {blind}건 (brief에 '읽지 못한 첨부'로 표시됨)"
     errs = [ln.strip()[:150] for ln in log.splitlines() if ln.lstrip().startswith("!")]
     if errs:
         line += f"\n    오류 {len(errs)}줄(전체는 {run.log_path(name).as_posix()}): " + " / ".join(errs[:2])
@@ -484,6 +487,12 @@ def report_collect(run: Run, n: int, chars: int, paths: list[Path]) -> None:
 
 
 # ---------------------------------------------------------------- apply
+
+def no_docs(it: dict) -> bool:
+    """첨부를 받으려다 실패했고 읽은 문서가 하나도 없는 공고 (나라장터·사전규격 — 접속 끊김 등)."""
+    atts = it.get("attachments") or []
+    return any(a.get("dl_failed") for a in atts) and not any(a.get("text") or a.get("parts") for a in atts)
+
 
 def is_partner(r: dict) -> bool:   # discord_post.is_partner와 같은 기준 (requests 없이도 돌도록 따로 둔다)
     p = r.get("partner") or {}
@@ -636,10 +645,17 @@ def cmd_publish(run: Run, a) -> int:
     # 보낼 적합·컨소가 있었는데 Discord 발송이 안 된 소스는 seen에 적지 않는다 → 다음 실행에서 다시 수집·판정·발송
     held = [s for s in live if run.status(f"discord_{s.key}") != "done"
             and any(r.get("verdict") == "적합" or is_partner(r) for r in res[s.key])]
+    # 첨부를 하나도 못 받고 판정한 나라장터·사전규격 공고(적합 제외)도 seen에 적지 않는다 → 수집 기간(4일) 안에서 다시 판정
+    redo = {s.key: [u for u, it in items[s.key].items() if no_docs(it)
+                    and next((r.get("verdict") for r in res[s.key] if str(r.get("uid")) == u), "") != "적합"]
+            for s in live if s.key in G2B_LIKE}
+    run.state["redo"] = {k: len(v) for k, v in redo.items() if v}
+    run.save()
     for s in live:
         if s not in held:
             run.exec(f"seen_{s.key}", run.py("seen_state.py", "mark", "--out", run.dir(s.key).as_posix(),
-                                             *(["--source", s.seen] if s.seen else [])))
+                                             *(["--source", s.seen] if s.seen else []),
+                                             *(["--skip", *redo[s.key]] if redo.get(s.key) else [])))
     run.exec("seen_prune", run.py("seen_state.py", "prune", "--days", "120"))
     run.guard("last_run", lambda: (ROOT / "state" / "last_run.txt").write_text(run.today + "\n", "utf-8") and None)
     if not run.no_git:
@@ -708,6 +724,9 @@ def report_publish(run: Run, live: list[Src], held: list[Src]) -> None:
         say("주간 파일: " + (" / ".join(ws) if ws and run.status("weekly") == "done" else f"⚠ 실패 — {run.last_line('weekly')}"))
     if held:
         say("⚠ seen 기록 보류(Discord 발송이 안 됨 → 다음 실행에서 다시 수집·판정·발송): " + ", ".join(s.label for s in held))
+    if run.state.get("redo"):
+        say("⚠ 첨부를 못 받아 seen에 적지 않은 공고(다음 실행에서 다시 판정): "
+            + ", ".join(f"{BY_KEY[k].label} {n}건" for k, n in run.state["redo"].items()))
     bad_seen = [s.label for s in live if run.status(f"seen_{s.key}") == "failed"]
     if bad_seen:
         say("⚠ seen 기록 실패: " + ", ".join(bad_seen))

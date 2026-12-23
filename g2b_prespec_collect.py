@@ -116,6 +116,8 @@ def download_docs(d: dict, dest_dir: Path) -> None:
             a["path"] = str(path)
             extract_attachment(a, path)
         except Exception as e:  # noqa: BLE001
+            if "path" not in a:   # 받지도 못했다 — brief에 "읽지 못한 첨부"로 표시 (g2b_collect.py와 같이)
+                a["dl_failed"] = True
             log(f"  ! 규격서 다운로드/추출 실패 {a['name']}: {e}")
         time.sleep(0.3)
 
@@ -153,6 +155,7 @@ def write_outputs(items: list[dict], out: Path, date_from: str, date_to: str, n_
         ov_name, ov, found = task_overview(it["attachments"])
         unread = [a["name"] for a in it["attachments"]
                   if a.get("path") and sum(len(t) for _, t, _ in attachment_docs(a)) < 300]
+        unread += [f"{a['name']} (다운로드 실패)" for a in it["attachments"] if a.get("dl_failed")]
         if found:
             overview = [f"## 과업 개요 ({ov_name})", "", ov, ""]
         elif unread:

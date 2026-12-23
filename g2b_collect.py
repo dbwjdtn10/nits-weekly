@@ -291,6 +291,8 @@ def download_notice_docs(d: dict, dest_dir: Path, max_files: int = 6) -> None:
             a["path"] = str(path)
             extract_attachment(a, path)
         except Exception as e:  # noqa: BLE001
+            if "path" not in a:   # 받지도 못했다 (접속 끊김 등) — brief에 "읽지 못한 첨부"로 표시해 부적합으로 떨어지지 않게 한다
+                a["dl_failed"] = True
             log(f"  ! 공고서 다운로드/추출 실패 {a['name']}: {e}")
         time.sleep(0.3)
 
@@ -488,6 +490,9 @@ def write_outputs(items: list[dict], out: Path, date_from: str, date_to: str, n_
         # 내려받았는데 텍스트를 (거의) 못 뽑은 첨부 (스캔 PDF·이미지로 된 HWPX 등)
         unread = [a["name"] for a in it["attachments"]
                   if a.get("path") and sum(len(t) for _, t, _ in attachment_docs(a)) < 300]
+        # 내려받기 자체가 실패한 첨부도 "읽지 못한 첨부"다 (2026-12-23: 클라우드에서 첨부 44건이 전부 접속 끊김으로 실패했는데
+        # "과업 내용 없음"으로 표시돼 부적합 규칙에 걸렸다)
+        unread += [f"{a['name']} (다운로드 실패)" for a in it["attachments"] if a.get("dl_failed")]
         if found:
             overview = [f"## 과업 개요 ({ov_name})", "", ov, ""]
         elif unread:   # 과업 내용이 못 읽은 첨부에 있을 수 있음 → 사람이 열어보면 되므로 조건부 (6-3)
