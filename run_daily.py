@@ -681,8 +681,9 @@ def commit(run: Run, name: str, msg: str, paths: list[str]) -> dict:
 
 
 def push(run: Run) -> dict:
+    # HEAD:refs/heads/main — 클라우드가 저장소를 분리된 HEAD로 받아도 방금 한 커밋이 main에 올라간다
     for _ in range(2):   # 실패하면 pull --rebase 후 한 번 더
-        if run.git("git_push", "pull", "--rebase", "origin", "main") == 0 and run.git("git_push", "push", "origin", "main") == 0:
+        if run.git("git_push", "pull", "--rebase", "origin", "main") == 0 and run.git("git_push", "push", "origin", "HEAD:refs/heads/main") == 0:
             return {"note": "푸시함"}
     return {"status": "failed", "note": run.last_line("git_push")}
 
