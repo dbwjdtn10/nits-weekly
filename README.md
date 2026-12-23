@@ -4,23 +4,23 @@
 `company_profile.md` 기준으로 X2R이 제안 가능한지 판정해 Discord 채널로 발송한다.
 
 ```
-┌ Claude Code 클라우드 routine (평일 09:00 KST, cron 0 0 * * 1-5 UTC) ┐
-│ 0-b. python company_sync.py → 홈페이지·드라이브 회사 자료 변경분으로 │
-│      company_profile.md 1~5절 갱신 (변경 있을 때만, Discord 알림)       │
-│ 1. ntis / g2b / boards(충북·충남 묶음, mss·bizinfo·nipa·kstartup) → out/*/brief/<uid>.md │
-│ 2. Claude가 company_profile.md 기준으로 판정 → out/results.json       │
-│ 2-c. proposal_prep.py → Claude가 PROPOSAL_GUIDE.md대로 제안서초안.md  │
-│      → proposal_build.py (docx)                                         │
-│ 3. python discord_post.py   → Discord 웹훅 (적합 카드 + 제안서 초안)    │
-│ 3-b. python sheet_export.py → 구글 드라이브 엑셀에 적합 본공고 한 줄씩  │
-│ 3-c. python verdict_weekly.py → 조건부/·부적합/ 월~금.txt (주간 모음)   │
-│ 4. python seen_state.py mark → state/seen.json 커밋 (재판정 방지)       │
-└─────────────────────────────────────────────────────────────────────────┘
+Claude Code 클라우드 routine (평일 09:00 KST, cron 0 0 * * 1-5 UTC) — 명령은 run_daily.py 세 개
+1. python run_daily.py collect   git pull · 오늘 실행 확인 · pip → company_sync.py scan(회사 정보 변경 확인)
+                                 → ntis / g2b / g2b_pre / boards(충북·충남 묶음, mss·bizinfo·nipa·msit·kstartup, 부처·기관)
+                                 → out/*/brief/<uid>.md → 1단계 판정 묶음 out/triage/part-N.md
+2. Claude가 company_profile.md 기준으로 판정 → out/verdicts.json (모든 소스를 파일 하나에)
+3. python run_daily.py apply     verdicts.json 검사(빠진 공고가 있으면 멈춤) → 소스별 results.json
+                                 → proposal_prep.py. 초안 쓸 적합이 없으면 이어서 4번까지
+   (적합이 있으면 Claude가 PROPOSAL_GUIDE.md대로 제안서초안.md)
+4. python run_daily.py publish   proposal_build.py(docx) → daily_summary.py → discord_post.py(소스별)
+                                 → sheet_export.py → regional_review.py → verdict_weekly.py
+                                 → seen_state.py mark → state/·조건부/·부적합/ 커밋·푸시
 ```
 
 ## 파일
 | 파일 | 역할 |
 |---|---|
+| `run_daily.py` | **일일 routine의 명령 묶음** (토큰 절감, 2026-12-23) — `collect`(준비 + 회사 정보 scan + 수집 13개를 정해진 순서·`--dedupe`·재시도로 실행하고 소스별 한 줄 요약만 출력, 긴 로그는 `out/logs/`) · `apply`(Claude가 쓴 `out/verdicts.json`을 검사해 소스별 `results.json`으로 나누고 제안서 초안 재료를 만듦 — 판정이 빠진 공고가 있으면 멈춤) · `publish`(초안 docx → 요약 줄 → Discord → 엑셀 → 지역 검토 → 주간 파일 → seen 기록 → 커밋·푸시) · `status`. 수집기가 만든 brief에서 1단계(방향·명확성) 판정 구간만 모아 `out/triage/part-N.md`로 묶는다(나라장터는 과업 개요까지, 나머지는 앞 80줄 — 예전에 공고마다 따로 읽던 것과 같은 내용). 끝난 단계는 `out/run/state.json`에 적어 다시 불러도 건너뛰고, `--budget` 초(기본 420)가 지나면 `⏸`로 끝나 같은 명령으로 이어서 한다. 발송 단계가 도중에 끊기면 다시 보내지 않고, 보낼 적합·컨소가 있던 소스는 seen에 적지 않아 다음 날 다시 판정한다. 로컬 시험: `python run_daily.py collect --root out_test/x --no-git --only nipa`, `publish --dry-run` |
 | `ntis_collect.py` | 목록(POST 날짜검색) → 상세(view.do) → 첨부 다운로드(download.do) → PDF/HWP/HWPX/DOCX/XLSX 텍스트 추출(ZIP은 풀어서 내부 문서까지) → `brief/`(자격·대상·규모·기간 구간 발췌, 양식·법령·매뉴얼류 제외, 읽지 못한 첨부 표시) 생성. 로그인/RSS 불필요. 세 수집기가 공유하는 추출·발췌 로직도 여기 있음 |
 | `g2b_collect.py` | 나라장터 입찰공고(용역) — 공공데이터포털 Open API로 지난주 게시분 수집 후 `g2b_keywords.txt`로 1차 필터, 입찰공고서·제안요청서·과업지시서 최대 4개(서약서·계약조건 등 공통서식 제외)를 받아 참가자격 발췌. `G2B_SERVICE_KEY` 필요 |
 | `g2b_keywords.txt` | 나라장터 1차 필터 — 공공조달분류(`[class_exclude]`/`[class_include]`)로 업종째 거르고, 공고명 키워드(`[strong]`은 제외어 무시 / `[include]` / `[weak]` / `[exclude]`)로 판단 |
@@ -39,7 +39,7 @@
 | `company_profile.md` | **X2R 프로필 + 판정 규칙** — 판정 품질을 좌우하므로 꼼꼼히 유지. 1~5절(회사 정보)은 routine이 `company_sync.py` 결과로 고치고, 6절(판정 규칙)은 사람만 고친다 |
 | `company_sync.py` / `state/company_homepage.json`·`state/company_sources.json` / `company_changes.md` | **회사 정보 최신화** — `scan`: 홈페이지(x2r.kr 연혁·About·포트폴리오 원본 `X2R Projects.csv`)와 공유 드라이브 회사 자료 폴더(사업공고 폴더 아래 `회사자료` 폴더 자동 인식 — 또는 `drive_webapp.gs`의 `COMPANY_FOLDERS`, 하위 폴더 포함 — PDF·HWP·DOCX·XLSX·구글 문서·스캔 이미지)에서 지난 기록 이후 바뀐 것만 `out/company/changes.md`로 정리 → routine의 Claude가 프로필 1~5절에 반영하고 `company_changes.md`에 이력·판정 규칙 검토 제안을 남김 → `commit`(기준 기록) → `notify`(Discord 알림). 5절 자격은 드라이브 증빙 원본으로만 고친다. state에는 홈페이지 정리본(공개 정보)과 드라이브 파일의 수정시각·크기만 남고 내용은 커밋하지 않는다 |
 | `proposal_prep.py` / `PROPOSAL_GUIDE.md` / `proposal_build.py` | **적합 공고 제안서 초안** — `proposal_prep.py`가 적합 공고마다 `<수집 폴더>/proposal/<uid>/`에 `공고내용.txt`(전문)와 `참고.md`(문서 종류, 공고가 정한 제안서 목차·평가항목·배점·분량·제출 서류·요구사항 발췌, 포트폴리오 유사 실적 후보)를 만들고 → Claude가 `PROPOSAL_GUIDE.md`대로 `제안서초안.md`(공고 목차 준수, 요구사항·평가항목 대응표, 확인 필요 사항, 근거 없는 숫자는 `[담당자 기재]`)를 쓰고 → `proposal_build.py`가 docx(빈칸 노란 형광)로 바꾼다. `discord_post.py`가 카드에, `sheet_export.py`가 드라이브 공고 폴더와 엑셀 `제안서초안` 열에 붙인다. 재공고·사전규격의 본공고는 건너뜀 |
-| `ROUTINE_PROMPT.md` | 클라우드 routine에 넣는 프롬프트 원본 |
+| `ROUTINE_PROMPT.md` | 클라우드 routine에 넣는 프롬프트 원본 — 고치면 routine 설정의 프롬프트도 같은 내용으로 바꿔야 한다 |
 
 ## 로컬 테스트
 ```bash
