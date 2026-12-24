@@ -133,7 +133,8 @@ class Bizinfo:
     소관기관명(jrsdInsttNm)이 지자체 소관이면 광역 시·도 이름, 국비 사업이면 부처 이름이라 이것으로 소스를 나눈다."""
     key, label = "bizinfo", "기업마당(충북·충남)"
     KEYWORDS = ""   # 키워드 1차 필터 파일 (없으면 전부 판정)
-    API = "https://apis.data.go.kr/1421000/bizinfo/pblancBsnsService"
+    # http — 2026-12-23부터 클라우드 routine에서 apis.data.go.kr의 https 접속이 끊긴다(나라장터 목록 API처럼 http는 통한다)
+    API = "http://apis.data.go.kr/1421000/bizinfo/pblancBsnsService"
     ROWS = 300
     AREAS = {"충청북도", "충청남도"}
     LOCAL = re.compile(r"(특별시|광역시|특별자치시|도)$")   # 광역 시·도 (전남광주통합특별시·강원특별자치도 포함)
@@ -716,7 +717,7 @@ class Motie:
     key, label, DEPT = "motie", "산업통상부", "산업통상부"
     KEYWORDS = BIZ_KW
     SKIP_TITLE = GOV_SKIP
-    BASE = "https://www.motir.go.kr"
+    BASE = "http://www.motir.go.kr"   # http — 클라우드 routine에서 https 접속이 끊긴다(2026-12-23~), http는 그대로 열린다
     BOARD = "ATCL2826a2625"
 
     def list_page(self, page: int) -> list[dict]:

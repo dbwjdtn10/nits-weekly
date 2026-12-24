@@ -8,6 +8,7 @@
       (Claude: 적합이 있으면 PROPOSAL_GUIDE.md대로 제안서초안.md 작성)
   python run_daily.py publish    # 초안 docx → 요약 줄 → Discord → 엑셀 → 지역 검토 → 주간 파일 → seen 기록 → 커밋·푸시
   python run_daily.py status     # 어디까지 했는지 · 결과 요약 다시 보기
+  python run_daily.py server --to ../nits-data   # 수집 서버용: 수집만 하고 그 폴더에 내보낸다 (server/README.md)
 
 왜 묶는가: Claude는 명령을 한 번 부를 때마다 그때까지의 대화 전체를 다시 읽는다. 수집 14개·발송 13개·기록 15개를 하나씩
 부르고 digest·brief를 공고마다 따로 읽으면 하루 100번 안팎이 된다. 여기서는 긴 로그를 out/logs/에 두고 한 줄 요약만 출력하며,
@@ -18,6 +19,9 @@
 - 발송 단계(요약 줄·Discord)가 도중에 끊기면 다시 보내지 않는다(중복 방지). 대신 그 소스에 보낼 적합·컨소가 있었으면
   seen.json에 기록하지 않아 다음 실행에서 다시 수집·판정·발송된다(놓침 방지).
 - 판정이 빠진 공고가 하나라도 있으면 apply가 멈춘다 (seen.json에 "미판정"으로 묻히지 않도록).
+- 수집 서버(국내 IP)가 그날 수집분을 비공개 저장소 nits-data에 올려 두었으면 collect는 그것을 가져다 쓰고(소스 줄에 [서버 수집 HH:MM]),
+  없거나 날짜가 다르거나 서버에서 실패한 소스는 지금처럼 직접 수집한다. 2026-12-23부터 클라우드에서 정부 사이트 https 접속이
+  끊겨(나라장터 첨부·data.go.kr·과기부 등) 만든 길이다.
 - --dry-run: publish에서 Discord는 내용만 출력하고, 엑셀·주간 파일·seen·커밋은 건너뛴다. --root 다른폴더 로 시험 폴더 지정.
 """
 from __future__ import annotations
@@ -27,16 +31,18 @@ import datetime as dt
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Callable, NamedTuple
 
 ROOT = Path(__file__).resolve().parent
 PY = [sys.executable, "-X", "utf8"]   # 수집기와 같은 파이썬 (pip와 python 버전이 다른 컨테이너 대비)
-ENV = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+ENV = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "GIT_TERMINAL_PROMPT": "0"}
 KST = dt.timezone(dt.timedelta(hours=9))
 VERDICTS = ("적합", "조건부", "부적합")
 FINAL = ("done", "failed", "skipped", "uncertain")
@@ -48,6 +54,13 @@ STAGE1_CAP = 8000      # 공고 하나의 1단계 구간 상한(자) — 넘으�
 PART_CHARS = 16000     # 묶음 파일 하나의 크기(자) — Read 도구 한 번에 읽히는 크기
 LINE_WRAP = 1800       # Read 도구는 2,000자 넘는 줄을 자르므로 긴 줄은 나눠 적는다
 HEAD_LINES = 80        # 게시판·NTIS brief의 1단계 구간 = 앞 80줄 (머리 + 본문 발췌 + 짧으면 첫 첨부 발췌)
+
+# 수집 서버 → 비공개 저장소(nits-data)로 내보낼 때
+EXPORT_NTIS = ("announcements.json", "digest.md", "brief", "text", "attachments", "images")   # NTIS는 out/ 바로 아래라 이름으로 고른다
+EXPORT_ITEM_RAW = 9 * 1024 * 1024      # 공고 하나의 원본 첨부 상한 = discord_post.py의 MAX_ZIP (그보다 많이 실어도 Discord에 못 붙인다)
+EXPORT_MAX_TOTAL = int(os.environ.get("NITS_EXPORT_MAX_MB") or 80) * 1024 * 1024   # 하루치 전체 상한 — 넘으면 큰 원본 첨부부터 덜어낸다
+DOC_MAIN = re.compile(r"공고|제안\s*요청|과업|규격|사양|지침|안내서|설명서")   # discord_post.py와 같다 — 넘칠 때 먼저 싣는 문서
+DATA_ENV = "NITS_DATA_DIR"             # 서버 수집분을 받아 둔 폴더 (없으면 이 저장소 옆의 nits-data)
 
 
 class Src(NamedTuple):
@@ -98,7 +111,8 @@ def say(msg: str = "") -> None:
 
 def scrub(s: str) -> str:
     """웹훅·웹앱 주소가 출력에 섞이지 않게 가린다."""
-    return re.sub(r"https://(discord\.com/api/webhooks|script\.google\.com|script\.googleusercontent\.com)/\S+", r"https://\1/…", s)
+    s = re.sub(r"https://(discord\.com/api/webhooks|script\.google\.com|script\.googleusercontent\.com)/\S+", r"https://\1/…", s)
+    return re.sub(r"(?i)(serviceKey=)[^&\s'\"]+", r"\1…", s)   # 공공데이터포털 인증키
 
 
 def read_json(p: Path):
@@ -221,13 +235,16 @@ class Run:
         lines = [ln.strip() for ln in self.log_text(name).splitlines() if ln.strip() and (not pat or re.search(pat, ln))]
         return scrub(lines[-1][:220]) if lines else ""
 
-    def call(self, name: str, cmd: list[str]) -> int:
+    def call(self, name: str, cmd: list[str], timeout: float | None = None) -> int:
         self.logs.mkdir(parents=True, exist_ok=True)
         with open(self.log_path(name), "ab") as f:
             f.write(("\n$ " + " ".join(cmd[len(PY):] if cmd[:len(PY)] == PY else cmd) + "\n").encode("utf-8"))
             f.flush()
             try:
-                return subprocess.run(cmd, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT, env=ENV).returncode
+                return subprocess.run(cmd, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT, env=ENV, timeout=timeout).returncode
+            except subprocess.TimeoutExpired:
+                f.write(f"시간 초과({timeout:.0f}초)\n".encode("utf-8"))
+                return 124
             except OSError as e:
                 f.write(f"실행 실패: {e}\n".encode("utf-8"))
                 return 127
@@ -343,7 +360,7 @@ def source_line(run: Run, s: Src) -> tuple[str, int]:
         if n:
             counts[label] = counts.get(label, 0) + n
     n = len(ann.get("items", []))
-    line = f"- {s.label}: {n}건"
+    line = f"- {s.label}: {n}건" + (f" [서버 수집 {st['server']}]" if st.get("server") else "")
     if counts:
         line += " (" + " · ".join(f"{k} {v}" for k, v in counts.items()) + ")"
     if ann.get("failed"):
@@ -421,6 +438,224 @@ def build_triage(run: Run) -> tuple[int, int, list[Path]]:
     return len(blocks), sum(map(len, blocks)), paths
 
 
+# ---- 수집 서버(국내 IP)와 주고받기: 서버는 server 명령으로 수집만 해서 비공개 저장소 nits-data에 올리고, collect가 가져다 쓴다
+
+def data_dir() -> Path:
+    return Path(os.environ.get(DATA_ENV) or ROOT.parent / "nits-data")
+
+
+def data_remote() -> str:
+    """수집분 저장소 주소 — NITS_DATA_REPO가 없으면 이 저장소 주소에서 이름만 nits-data로 바꾼다."""
+    if os.environ.get("NITS_DATA_REPO"):
+        return os.environ["NITS_DATA_REPO"]
+    try:
+        url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=ROOT, capture_output=True, text=True,
+                             timeout=20).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    m = re.match(r"(.*[/:])[^/:]+?(?:\.git)?/?$", url)
+    return m[1] + "nits-data" if m else ""
+
+
+def fetch_data(run: Run) -> dict:
+    """서버 수집분 저장소를 최신으로 받는다. 못 받아도 오류가 아니다 — 그러면 모든 소스를 직접 수집한다."""
+    d = data_dir()
+    if (d / ".git").exists():   # 서버는 매번 새 커밋 하나로 덮어쓴다(force push) → pull이 아니라 받아서 그 커밋으로 맞춘다
+        if run.call("server_data", ["git", "-C", str(d), "fetch", "-q", "--depth", "1", "origin", "main"], timeout=180) == 0:
+            run.call("server_data", ["git", "-C", str(d), "reset", "-q", "--hard", "FETCH_HEAD"], timeout=60)
+    elif not d.exists() and not run.no_git and data_remote():
+        run.call("server_data", ["git", "clone", "-q", "--depth", "1", data_remote(), str(d)], timeout=300)
+    return {}
+
+
+def server_data(run: Run) -> tuple[Path, dict] | None:
+    """오늘 서버가 수집해 둔 것이 있으면 (폴더, manifest)."""
+    d = data_dir()
+    man = read_json(d / "manifest.json")
+    if not isinstance(man, dict) or not isinstance(man.get("sources"), dict):
+        return None
+    if man.get("date") != run.today:
+        say(f"서버 수집분이 오늘 것이 아님(수집일 {man.get('date', '?')}) — 모든 소스를 직접 수집합니다.")
+        return None
+    return d, man
+
+
+def import_source(run: Run, s: Src, d: Path, man: dict) -> str:
+    """서버 수집분 한 소스를 산출물 폴더로 옮긴다. 반환: 실패 사유 (성공이면 빈 문자열)."""
+    src, dst = d / "out" / s.key, run.dir(s.key)
+    if read_json(src / "announcements.json") is None:
+        return "announcements.json 없음"
+    try:
+        dst.mkdir(parents=True, exist_ok=True)
+        for p in src.iterdir():
+            t = dst / p.name
+            if p.is_dir():
+                shutil.rmtree(t, ignore_errors=True)
+                shutil.copytree(p, t)
+            else:
+                shutil.copy2(p, t)
+        old, new = str(man.get("root") or ""), run.root.resolve().as_posix()
+        if old.startswith("/") and old != new:   # 서버와 폴더 위치가 다르면 첨부·이미지 경로를 이쪽 것으로
+            for f in (dst / "announcements.json", dst / "digest.md", *dst.glob("brief/*.md"), *dst.glob("text/*.md")):
+                if f.is_file():
+                    t = f.read_text("utf-8", errors="replace")
+                    if old + "/" in t:
+                        f.write_text(t.replace(old + "/", new + "/"), "utf-8")
+        log = d / "logs" / f"collect_{s.key}.log"
+        if log.is_file():   # 소스 줄의 건수·오류 요약은 수집 로그에서 뽑는다
+            run.logs.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(log, run.log_path(f"collect_{s.key}"))
+    except OSError as e:
+        return str(e)[:150]
+    return ""
+
+
+def run_collectors(run: Run, a, imp: tuple[Path, dict] | None = None, awards: bool = True) -> None:
+    """13개 소스를 순서대로. imp가 있으면 서버가 오늘 수집해 둔 소스는 가져다 쓰고 나머지만 직접 수집한다."""
+    only = set(a.only.split(",")) if a.only else None
+    has_key = bool(os.environ.get("G2B_SERVICE_KEY"))
+    for s in SOURCES:
+        name = f"collect_{s.key}"
+        if only and s.key not in only:
+            continue
+
+        def clear(d: Path = run.dir(s.key)) -> None:   # 어제 것이 남아 있으면 수집 실패를 못 알아보고 다시 발송된다
+            for f in ("announcements.json", "results.json"):
+                (d / f).unlink(missing_ok=True)
+
+        def partial(key: str = s.key) -> bool:   # 묶음 안에서 일부 기관만 실패 → 한 번 더
+            return bool((run.ann(key) or {}).get("failed"))
+
+        info = (imp[1]["sources"].get(s.key) or {}) if imp else {}
+        if info.get("status") == "done" and not run.status(name):
+            clear()
+            err = import_source(run, s, *imp)
+            if err:
+                say(f"⚠ {s.label}: 서버 수집분을 쓰지 못함({err}) — 직접 수집합니다.")
+            else:
+                run.mark(name, "done", server=str(imp[1].get("exported_at", ""))[11:16] or "?", secs=0)
+
+        if s.key in NEEDS_KEY and not has_key:
+            if not run.status(name):
+                clear()
+                run.mark(name, "skipped", note="G2B_SERVICE_KEY 없음")
+        else:   # 서버 수집분을 쓴 소스는 이미 done이라 exec가 그대로 넘어간다
+            run.exec(name, collect_cmd(run, s), retries=1, before=clear, again=partial if s.key in GROUPS else None)
+        if s.key == "g2b" and awards and has_key and not a.no_awards:   # 낙찰 색인 — 실패해도 나머지는 진행
+            run.exec("awards", run.py("awards_index.py", "update", "--days", "4"))
+
+
+def export(run: Run, to: Path) -> dict:
+    """수집이 끝난 소스를 to/out/<소스>로 옮기고 manifest.json을 쓴다. 판정·발송 결과(results.json)와 회사 자료는 싣지 않는다."""
+    out, logs = to / "out", to / "logs"
+    for p in (out, logs):
+        shutil.rmtree(p, ignore_errors=True)
+    out.mkdir(parents=True, exist_ok=True)
+    key = os.environ.get("G2B_SERVICE_KEY", "")
+    secrets = {k for k in (key, urllib.parse.unquote(key), urllib.parse.quote(key, safe="")) if len(k) > 8}
+    sources: dict[str, dict] = {}
+    for s in SOURCES:
+        name = f"collect_{s.key}"
+        st, ann = run.step(name), run.ann(s.key)
+        if st.get("status") != "done" or ann is None:
+            sources[s.key] = {"status": st.get("status") or "none", "note": st.get("note") or run.last_line(name)}
+            continue
+        src, dst = run.dir(s.key), out / s.key
+        dst.mkdir(parents=True, exist_ok=True)
+        names = ([n for n in EXPORT_NTIS if (src / n).exists()] if s.key == "ntis"
+                 else [p.name for p in src.iterdir() if p.name != "results.json"])
+        for n in names:
+            if (src / n).is_dir():
+                shutil.copytree(src / n, dst / n)
+            else:
+                shutil.copy2(src / n, dst / n)
+        if run.log_path(name).is_file():
+            logs.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(run.log_path(name), logs / run.log_path(name).name)
+        sources[s.key] = {"status": "done", "items": len(ann.get("items", [])), "failed": ann.get("failed") or [],
+                          "secs": st.get("secs", 0)}
+    for f in [*out.rglob("*.json"), *out.rglob("*.md"), *logs.glob("*.log")]:   # 인증키가 오류 문구에 섞여 나가지 않게
+        t = f.read_text("utf-8", errors="replace")
+        c = scrub(t) if f.suffix == ".log" else t
+        for k in secrets:
+            c = c.replace(k, "…")
+        if c != t:
+            f.write_text(c, "utf-8")
+    # 원본 첨부는 Discord 적합 카드의 zip에 들어갈 만큼만 싣는다: 공고마다 공고문·과업 문서부터 EXPORT_ITEM_RAW까지.
+    # 압축을 풀어 둔 폴더(_unzip)와 그 밖의 파일은 발췌 글을 만든 뒤에는 쓰지 않으므로 뺀다. 판정에 쓰는 글은 그대로 간다.
+    keep: set[Path] = set()
+    for s in SOURCES:
+        dst, src_dir = out / s.key, run.dir(s.key).resolve()
+        for it in (read_json(dst / "announcements.json") or {}).get("items", []):
+            used = 0
+            for att in sorted((x for x in it.get("attachments", []) if x.get("path")),
+                              key=lambda x: 0 if DOC_MAIN.search(x.get("name", "")) else 1):
+                rel = Path(att["path"])   # 수집기에 따라 작업 폴더 기준이거나 소스 폴더 기준
+                try:
+                    p = dst / (rel if rel.is_file() else run.dir(s.key) / rel).resolve().relative_to(src_dir)
+                except ValueError:
+                    continue
+                if p.is_file() and used + p.stat().st_size <= EXPORT_ITEM_RAW:
+                    used += p.stat().st_size
+                    keep.add(p)
+    dropped = 0
+    for p in [p for p in out.rglob("*") if p.is_file() and "attachments" in p.relative_to(out).parts and p not in keep]:
+        p.unlink()
+        dropped += 1
+    total = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
+    for p in sorted(keep, key=lambda p: -p.stat().st_size):
+        if total <= EXPORT_MAX_TOTAL:
+            break
+        total, dropped = total - p.stat().st_size, dropped + 1
+        p.unlink()
+    for d in sorted((d for d in out.rglob("*") if d.is_dir()), key=lambda d: -len(d.parts)):   # 빈 폴더 정리
+        if not any(d.iterdir()):
+            d.rmdir()
+    try:
+        rev = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True,
+                             timeout=20).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        rev = ""
+    man = {"date": run.today, "exported_at": dt.datetime.now(KST).isoformat(timespec="seconds"), "rev": rev,
+           "root": run.root.resolve().as_posix(), "sources": sources, "bytes": total, "dropped_files": dropped}
+    (to / "manifest.json").write_text(json.dumps(man, ensure_ascii=False, indent=1), "utf-8")
+    return man
+
+
+def cmd_server(run: Run, a) -> int:
+    """수집 서버용: 수집만 하고 --to 폴더에 내보낸다. 회사 정보·낙찰 색인·판정·발송·기록은 클라우드 routine이 한다."""
+    if not a.to:
+        say("--to <내보낼 폴더>가 필요합니다.")
+        return 2
+    to = Path(a.to).resolve()
+    last = (ROOT / "state" / "last_run.txt")
+    if not a.force and last.is_file() and last.read_text("utf-8").strip() == run.today:
+        say(f"오늘({run.today}) routine 실행이 이미 끝남 — 건너뜀")
+        return 0
+    steps = run.state["steps"]
+    if not any(n.startswith("collect_") for n in steps) and run.root.is_dir():
+        for p in run.root.iterdir():   # 날이 바뀌었다 — 어제 받은 파일을 지운다 (서버 디스크에 쌓이지 않게)
+            if p.name != "run":
+                shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
+    for n in [n for n, st in steps.items() if n.startswith("collect_") and st.get("status") == "failed"]:
+        del steps[n]   # 실패한 소스는 다음 호출(두 번째 cron)에서 다시 수집한다
+    done = all(run.status(f"collect_{s.key}") in ("done", "skipped") for s in SOURCES)
+    if done and (read_json(to / "manifest.json") or {}).get("date") == run.today:
+        say(f"오늘({run.today}) 수집·내보내기 이미 완료 — 건너뜀")
+        return 0
+    pre = run.guard("pip", lambda: preflight(run))
+    if pre["status"] != "done":
+        say(f"⚠ 패키지 준비 문제 — {pre.get('note', '')} (로그: {run.log_path('pip').as_posix()})")
+    run_collectors(run, a, awards=False)
+    man = export(run, to)
+    say(f"[서버 수집 {run.today}] → {to.as_posix()} ({man['bytes'] / 1e6:.1f}MB"
+        + (f", Discord에 못 붙일 원본 첨부 {man['dropped_files']}개 제외" if man["dropped_files"] else "") + ")")
+    say("\n".join(source_line(run, s)[0] for s in SOURCES))
+    if run.took("collect_", "pip"):
+        say("소요: " + run.took("collect_", "pip"))
+    return 0
+
+
 def cmd_collect(run: Run, a) -> int:
     if not run.no_git:
         st = run.exec("git_pull", ["git", "pull", "--rebase", "origin", "main"])
@@ -435,29 +670,8 @@ def cmd_collect(run: Run, a) -> int:
         say(f"⚠ 패키지 준비 문제 — {pre.get('note', '')} (로그: {run.log_path('pip').as_posix()})")
     run.exec("company_scan", run.py("company_sync.py", "scan", "--out", (run.root / "company").as_posix()))
 
-    only = set(a.only.split(",")) if a.only else None
-    has_key = bool(os.environ.get("G2B_SERVICE_KEY"))
-    for s in SOURCES:
-        name = f"collect_{s.key}"
-        if only and s.key not in only:
-            continue
-
-        def clear(d: Path = run.dir(s.key)) -> None:   # 어제 것이 남아 있으면 수집 실패를 못 알아보고 다시 발송된다
-            for f in ("announcements.json", "results.json"):
-                (d / f).unlink(missing_ok=True)
-
-        if s.key in NEEDS_KEY and not has_key:
-            if not run.status(name):
-                clear()
-                run.mark(name, "skipped", note="G2B_SERVICE_KEY 없음")
-            continue
-
-        def partial(key: str = s.key) -> bool:   # 묶음 안에서 일부 기관만 실패 → 한 번 더
-            return bool((run.ann(key) or {}).get("failed"))
-
-        run.exec(name, collect_cmd(run, s), retries=1, before=clear, again=partial if s.key in GROUPS else None)
-        if s.key == "g2b" and not a.no_awards:   # 낙찰 색인 — 실패해도 나머지는 진행
-            run.exec("awards", run.py("awards_index.py", "update", "--days", "4"))
+    run.guard("server_data", lambda: fetch_data(run))
+    run_collectors(run, a, server_data(run))
 
     n, chars, paths = build_triage(run)
     report_collect(run, n, chars, paths)
@@ -469,6 +683,9 @@ def report_collect(run: Run, n: int, chars: int, paths: list[Path]) -> None:
     failed = [s.label for s in SOURCES if run.ann(s.key) is None and run.status(f"collect_{s.key}") != "skipped"]
     say(f"[수집 결과 {run.today}] 판정할 공고 {n}건")
     say("\n".join(ln for ln, _ in lines))
+    srv = sum(1 for s in SOURCES if run.step(f"collect_{s.key}").get("server"))
+    if srv:
+        say(f"수집 방식: 서버 수집분 {srv}개 소스 · 직접 수집 {len(SOURCES) - srv}개 소스")
     if run.status("awards") == "failed":
         say(f"- 낙찰 색인 갱신 실패(판정과 무관): {run.last_line('awards')}")
     scan = run.log_text("company_scan")
@@ -754,11 +971,12 @@ def main() -> int:
         except (AttributeError, ValueError):
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["collect", "apply", "publish", "status"])
+    ap.add_argument("cmd", choices=["collect", "apply", "publish", "status", "server"])
     ap.add_argument("--root", default="out", help="산출물 폴더 (기본 out)")
     ap.add_argument("--budget", type=float, default=420, help="이 시간(초)이 지나면 새 단계를 시작하지 않고 끝낸다 — 다시 부르면 이어서")
     ap.add_argument("--force", action="store_true", help="collect: 오늘 이미 실행했어도 다시")
-    ap.add_argument("--only", help="collect: 이 소스만 (콤마 구분, 시험용)")
+    ap.add_argument("--only", help="collect·server: 이 소스만 (콤마 구분, 시험용)")
+    ap.add_argument("--to", help="server: 수집분을 내보낼 폴더 (비공개 저장소 nits-data를 받아 둔 곳)")
     ap.add_argument("--dry-run", action="store_true", help="publish: Discord는 내용만 출력, 엑셀·주간 파일·seen·커밋은 건너뜀")
     ap.add_argument("--no-git", action="store_true", help="git pull·commit·push를 하지 않는다 (로컬 시험)")
     ap.add_argument("--no-awards", action="store_true", help="collect: 낙찰 색인(state/awards.json)을 갱신하지 않는다 (로컬 시험)")
@@ -776,7 +994,8 @@ def main() -> int:
             calls = run.state.setdefault("calls", {})
             calls[a.cmd] = calls.get(a.cmd, 0) + 1
             run.save()
-        return {"collect": cmd_collect, "apply": cmd_apply, "publish": cmd_publish, "status": cmd_status}[a.cmd](run, a)
+        return {"collect": cmd_collect, "apply": cmd_apply, "publish": cmd_publish, "status": cmd_status,
+                "server": cmd_server}[a.cmd](run, a)
     except Pause as p:
         say(f"⏸ 시간 예산({a.budget:.0f}초)을 다 써서 '{p}' 단계 앞에서 멈췄습니다 — 같은 명령을 다시 실행하면 이어서 합니다.")
         return 0
