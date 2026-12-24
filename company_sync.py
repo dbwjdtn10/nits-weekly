@@ -4,7 +4,7 @@
 
   python company_sync.py scan   --out out/company   # 변경 감지 → out/company/changes.md (없으면 "변경 없음"만 출력)
   python company_sync.py commit --out out/company   # 프로필을 고친 뒤: 이번 스캔을 다음 비교 기준으로 state/에 기록
-  python company_sync.py notify --out out/company   # Claude가 쓴 out/company/notify.md를 Discord로 보낸다
+  python company_sync.py notify --out out/company   # Claude가 쓴 out/company/notify.md를 담당자 테스트 웹훅(DISCORD_TEST_WEBHOOK_URL)으로 보낸다
 
 원천
   - 홈페이지 (공개): 연혁 https://x2r.kr/ · 회사소개 /about · 포트폴리오 "X2R Projects.csv"(projects 페이지가 읽는 원본 데이터)
@@ -327,10 +327,12 @@ def cmd_notify(out: Path, dry: bool) -> int:
         log("알림 없음 (notify.md 없음)")
         return 0
     from discord_post import send
-    hook = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+    # 판정 규칙 검토 제안이 담긴 알림이라 메인 채널이 아니라 담당자 테스트 웹훅으로 보낸다 (2026-12-24 사용자 요청).
+    # 웹훅이 없으면 건너뛴다 — 같은 내용이 company_changes.md에 남는다.
+    hook = os.environ.get("DISCORD_TEST_WEBHOOK_URL", "").strip()
     if not hook and not dry:
-        log("DISCORD_WEBHOOK_URL 환경변수가 필요합니다.")
-        return 2
+        log("건너뜀: DISCORD_TEST_WEBHOOK_URL 없음 (내용은 company_changes.md에 남아 있음)")
+        return 0
     body = "🏢 **회사 정보 갱신** — company_profile.md\n" + f.read_text("utf-8").strip()
     chunks, buf = [], ""
     for ln in body.split("\n"):
